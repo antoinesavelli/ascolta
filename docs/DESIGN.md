@@ -20,7 +20,8 @@ notes, search or story archive.
   by `ascolta process`. A process exit frees all its GPU memory, whereas `unload_model()` alone leaves
   0.4 GB behind (tested). It also makes re-running a single stage work by design.
 - **Per-call lock:** every stage holds `flock` on `<call>/.lock`, so the run after a recording and
-  `--pending` can't process the same call at once.
+  `--pending` can't process the same call at once. Under the lock `run_stage` checks again whether the
+  stage is done with the same input hash and skips it if so, so two concurrent runs don't redo a stage.
 - **Model names** appear only in `models.yaml` (see Models).
 
 #### 1. Capture — `ascolta record <person>`
@@ -56,7 +57,11 @@ notes, search or story archive.
     an idle sink delivers exact zeros. The 5 s zero check can't tell "nothing playing" from "unlinked", so it
     will fire at the start of calls and in silent stretches.
 - **Follow the default sink:** every 10 s, compare `pactl get-default-sink` with the linked sink. If it
-  changed, relink the monitor and log the switch in `run.json`.
+  changed, link the new monitor first, then remove the old link, and log the switch in `run.json`. If the
+  switch fails (an error, a timeout or a missing binary), the old link stays, recording continues, and the
+  notice "sink switch failed, still recording the previous output" is sent once per output.
+- **Timeouts:** `pactl` and `pw-link` run with a 10 s timeout (`record.TIMEOUT_S`); a timeout raises a
+  `StageError` naming the command, except during a sink switch, where the rule above applies.
 - **Fail loud with a desktop notification (`notify-send`):** best effort. Every notice also goes to stderr,
   and a missing `notify-send` costs only the desktop notice; the run goes on.
   - A channel delivers exact zeros for 5 s (muted or unlinked).
@@ -73,6 +78,8 @@ notes, search or story archive.
   - Ctrl+C stops `pw-record`. The recorder ignores SIGINT, reads to the end of its input, closes the file,
     then starts processing.
   - A file cut off by a crash still decodes up to about its last second (tested).
+  - A recorder crash sends "recording <call> crashed: <ExceptionType>", the type only, never the message
+    text (it can carry call content). The audio written so far is kept and the call stays pending.
 - **At start:** print how many calls still have unfinished stages.
 - **Any audio file:** `ascolta process <audio file>` accepts any audio path. A non-stereo file gets
   speaker `unknown`.
@@ -83,7 +90,10 @@ notes, search or story archive.
 - **Chunks:** split speech with Silero VAD (`faster_whisper.vad`, ships with faster-whisper):
   - `min_silence_duration_ms=300`, `max_speech_duration_s=10` (so a chunk holds one language), and
     `min_speech_duration_ms=250`.
-  - Merge chunks under 1 s into a neighbour before detecting their language.
+  - A span under 1 s joins its closer neighbour (the previous one on a tie), before detecting the
+    language, only across a gap of at most 1.0 s (`MERGE_GAP_S`) and only if the merged chunk stays within
+    10 s. Otherwise it stays a chunk of its own, so a chunk never bridges a long silence where the language
+    may switch (D-014).
   - Decode each chunk on its own.
   - Tested: without VAD, noise came back as "Thank you for watching…" (tagged `nn`); with VAD, the same
     noise produced no segments.
@@ -140,7 +150,7 @@ notes, search or story archive.
   - Set `think` explicitly (gpt-oss: low/medium/high).
   - `num_predict` 8192 (thinking tokens count against it); stop with an error if `done_reason` is
     `length`.
-  - Temperature 0, a fixed seed, and `keep_alive: 0`, all recorded in `run.json`.
+  - Temperature 0, a fixed seed, and `keep_alive: 0`, all recorded in `run.json` (`params`, with `think`).
 - **Tested:**
   - Without `owner`, gpt-oss wrote "Call the bank on Monday", with no owner.
   - Without `pattern`, it put "Monday" in `ts`. With both fields, it returned the right owners and
@@ -156,8 +166,9 @@ notes, search or story archive.
 - **Input:** the transcript as `[mm:ss] speaker: text`, plus the English line where there is one. The
   prompt names who is on the call and includes the profile's `summary_notes`.
 - **Length guard:**
-  - Before the request: estimate tokens as characters ÷ 3 (÷ 4 undercounts French and Spanish), and stop
-    with an error above 80% of `num_ctx`.
+  - Before the request: estimate tokens as characters ÷ 3 (÷ 4 undercounts French and Spanish) over the
+    system prompt, the user prompt and the JSON schema sent as `format`, and stop with an error above 80%
+    of `num_ctx`.
   - After it: stop with an error if `prompt_eval_count` is ≥ 95% of `num_ctx`. Ollama truncates
     without an error.
   - No chunking until a real call needs it.
@@ -210,20 +221,35 @@ the inputs (including the profile), status, start/end times, error.
   into place (a rename is atomic only within one filesystem).
 - **Done:** a stage counts as done only if the input sha256 it recorded matches its current inputs.
   Otherwise it is stale, and so is every stage after it. `ascolta process` re-runs stale or missing
-  stages; `ascolta process --pending` does that for every call.
+  stages; `ascolta process --pending` does that for every call. A StageError on one call (a corrupt
+  `run.json`, say) is printed for that call, the other calls still run, and the exit code is 1.
+- **Corrupt `run.json`:** one that doesn't parse, or isn't a JSON object, raises
+  `StageError("<call>: run.json is corrupt")` from `read_run`, so `is_done`, `person_of` and `update_run`
+  raise it too. `ascolta record` counts such a call as unfinished and still starts.
+- **Names:** `new_call` and `load_profile` reject an empty person name, a leading `.`, and any `/`, `\` or
+  NUL, with a message that doesn't contain the name.
 - **GPU memory:**
   - Before each stage, check that free VRAM covers the stage's `vram_gb` from `models.yaml`. For Ollama
     stages, count memory Ollama already holds (`size_vram` from `/api/ps`) as free, since Ollama evicts
     its own model.
+  - A stage module may define `needs_gpu(call)`; `run_stage` waits for VRAM only when it returns True, and
+    a module without it counts as True. Translate returns True when a segment is non-English, has a low
+    language probability, or is relabelled from English, so a call with nothing to translate skips the wait.
+  - `nvidia-smi` and `notify-send` run with a 10 s timeout. A hung `notify-send` is ignored, like a missing
+    one; any `nvidia-smi` failure becomes `StageError("nvidia-smi failed: <type>")`.
   - If short, notify and wait up to 30 minutes (local agents share this GPU). Past that, the stage fails
     and stays pending, and `ascolta process --pending` picks it up later.
   - Ollama here keeps one model loaded (`OLLAMA_MAX_LOADED_MODELS=1`) and swapped one model for the other
     on its own, entirely on the GPU (tested).
+- **Ollama errors:** a transport failure becomes `StageError("ollama at <URL>: HTTP <code>")` or
+  `StageError("ollama at <URL>: <cause type>")`, never the response body.
 - **Notifications:** sent on success and on failure. They carry counts only (e.g. "alex: 7 action items,
   1 ⚠"), never call content.
 - **Re-processing:** before a stage runs, copy each output it already has to
   `<call>/prev/<stage>.<UTC timestamp>.<ext>` (`calls.archive_outputs`). Git does not keep these files, so
   overwriting would lose them. A copy, not a move (D-013): if the re-run fails, the current output stays in place.
+  Re-running summarize over an existing `summary.json` notifies "<call>: summary regenerated, previous copy
+  in prev/".
 
 ### Privacy and agent access
 
@@ -263,7 +289,8 @@ Layers, the hard one first:
    scores.
 5. **`AGENTS.md`:**
    - States the rule.
-   - Agents debug only with public or synthetic audio in `bakeoff/data/`.
+   - Agents debug only with the public or synthetic clips in `ASCOLTA_CLIPS`, with `ASCOLTA_DATA` set to a
+     temporary folder (D-010).
    - Never run opencode in or above the folder that holds the call data: its path deny covers only its read tool, and it is
      configured with OpenRouter.
    - Never open call files in the app's terminal panel.
@@ -291,15 +318,18 @@ The repo is public (decision D-009), so call data and audio stay out of it by re
   `bakeoff/data/`.
 - **Hooks** (`core.hooksPath` is `.githooks`; set it once per clone with `git config core.hooksPath .githooks`):
   - `.githooks/pre-commit` refuses credentials and every staged path matching a glob in
-    `.githooks/refuse`: `transcripts/*` and the audio extensions, matched case-insensitively.
-  - `.githooks/pre-push` runs `gitleaks git` over the whole history and blocks the push on a finding or a
-    missing gitleaks.
+    `.githooks/refuse`: `transcripts/*`, `*/transcripts/*` (`transcripts/` at any depth) and the audio
+    extensions, matched case-insensitively.
+  - `.githooks/pre-push` runs `gitleaks git` over the full history of the commits being pushed (not every
+    local ref, not the whole repository) and blocks the push on a finding or a missing gitleaks.
 - **Agents:** creating the remote and every push are ask-first, the owner's call (`AGENTS.md`). The
   repo's `.claude/settings.json` keeps the transcript Read/Edit denies and the `mcp__terminal` deny.
 - **Test 4 checks:**
   - `git ls-files` holds none of the ignored paths, and `git check-ignore` matches a sample call path.
   - `git config core.hooksPath` is `.githooks`.
-  - The pre-commit hook rejects a staged dummy `.opus` and a staged `transcripts/` path in a temporary repo.
+  - The pre-commit hook rejects a staged dummy `.opus`, a staged `transcripts/` path and a staged
+    `sub/transcripts/` path in a temporary repo.
+  - A session check fails the test run if a test created `<repo>/transcripts`.
 
 ### Models
 
@@ -309,7 +339,7 @@ The repo is public (decision D-009), so call data and audio stay out of it by re
   ```yaml
   transcriber: {name: Systran/faster-whisper-large-v3, revision: edaa852ec7e145841d8ffdb056a99866b5f0a478, vram_gb: 4.6}
   translator: {name: mistral-small3.2:24b, digest: 5a408ab55df5c1b5cf46533c368813b30bf9e4d8fc39263bf2a3338cfa3b895b, num_ctx: 4096, vram_gb: 17}
-  summarizer: {name: gpt-oss:20b-64k, digest: 36f80c24f1036e0a75072dad7e899938e97f8a143c11b9282047bb61aa2e4705, vram_gb: 12}
+  summarizer: {name: gpt-oss:20b-64k, digest: 36f80c24f1036e0a75072dad7e899938e97f8a143c11b9282047bb61aa2e4705, num_ctx: 65536, vram_gb: 12}
   ```
 
   - The translator's 17 GB was measured at its default 32k context; re-measuring it at 4096 is open (`docs/STATUS.md`).
@@ -418,6 +448,8 @@ naming the variable; set, a clip that is missing fails.
    - An English sentence stays `en`.
    - An `en`-labelled French sentence gets relabelled and translated.
    - An Italian FLEURS clip gets "⚠ other language".
+   - Chunking (`tests/test_chunks.py`): a span under 1 s joins its closer neighbour only across a gap of at
+     most 1.0 s and within 10 s, and never bridges a longer silence (D-014).
 6. **Routing** (needs PipeWire): a `pw-loopback` virtual sink stands in for the call, playing a tone. The
    right channel reads it; the left doesn't.
 7. **Staleness and pins**, on a fake call folder:

@@ -51,6 +51,39 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - The translator rejects a reply that echoes a CONTEXT line of 3+ words; the segment gets "⚠ untranslated".
 - Pinned by `tests/test_hardening.py`.
 
+## Hardening, round 2 (2026-10-26, from an independent letter-grade: B 84)
+
+- A VAD span under 1 s merges only across a gap of at most 1 s and within 10 s (D-014); `tests/test_chunks.py`
+  covers `chunks()` (`6649c9f`).
+- Recorder: a failed sink switch keeps the old link and recording and notifies once per output; `pactl` and
+  `pw-link` time out after 10 s; a recorder crash notifies the exception type only and keeps the audio;
+  `process --pending` goes on past a corrupt `run.json` and exits 1; `record` still starts with one
+  (`14645e1`).
+- Git guards: `.githooks/refuse` also refuses `transcripts/` at any depth; the privacy test fails the run if a
+  test created `<repo>/transcripts` (`3e38adb`).
+- Orchestration: `run_stage` skips the VRAM wait when the stage's `needs_gpu` returns False (translate, with
+  nothing to translate) and re-checks under the lock that the stage is not already done; `nvidia-smi` and
+  `notify-send` time out after 10 s (`8ced82c`).
+- Ollama transport errors become a `StageError` naming the URL and the cause, never the response body; a
+  corrupt `run.json` raises `StageError`; `new_call` and `load_profile` reject unsafe person names
+  (`8ced82c`).
+- Summarize notifies when it regenerates a summary, records `keep_alive` in `run.json`, and counts the JSON
+  schema in its length estimate (`8ced82c`).
+- Tests added: `test_chunks.py`, `test_record_failures.py`, `test_orchestration.py`, `test_pin_check.py`.
+
+**Parked for the owner:**
+- The Italian FLEURS clip test (design test 5): it needs a clip the owner picks.
+- The translator's 80% similarity and 0.5–2× length thresholds reject some correct short or cognate
+  translations.
+- Moving `mmss` out of `translate.py`.
+- Type-checking `tests/`.
+
+**Unverified in the sandbox, to run outside it with `ASCOLTA_CLIPS` set:**
+- `test_language::test_relabelled_french_segment_is_translated`
+- `test_stale_pins::test_wrong_digest_stops_the_ollama_stage`
+- `test_routing::test_tone_on_the_call_sink_lands_on_the_right_only`
+- The 4 clip tests.
+
 ## Description and topics (drafts for the owner's approval)
 
 - **GitHub About** (= `pyproject.toml` `description`): see `pyproject.toml`.

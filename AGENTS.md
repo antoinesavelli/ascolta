@@ -103,6 +103,7 @@ Each names the test that pins it.
 | A changed input makes the downstream stage stale; a wrong model pin stops the stage | `tests/test_stale_pins.py` |
 | Channel split: speech left, noise right gives only `me` segments | `tests/test_stereo.py` |
 | Language handling: en/fr/es chunks, relabelling, other languages flagged | `tests/test_language.py` |
+| A chunk never bridges a silence over 1 s or exceeds 10 s | `tests/test_chunks.py` |
 
 ## Key entry points
 

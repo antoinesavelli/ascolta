@@ -19,6 +19,7 @@ carried-over row is the owner.
 | D-011 | 2026-10-25 | **The repo is `corsu/ascolta`**; the old meetings folder keeps only `transcripts/` and `bakeoff/` (call data and public audio), with no git. | Corsu migration decisions 1 and 3. The transcript deny rules in `~/.claude/settings.json` and `~/.config/opencode/opencode.json` stay valid because that path did not change. | Active |
 | D-012 | 2026-10-25 | **`PLAN.md` is split** into `docs/DESIGN.md`, `docs/DECISIONS.md` and `docs/STATUS.md`. | Corsu migration decision 5: one owner per fact. | Done |
 | D-013 | 2026-10-26 | **Re-processing copies old outputs to `prev/`** instead of moving them (DESIGN said "move"). | A move leaves the call without its output when the re-run fails (a wrong pin, a VRAM timeout, invalid JSON); a copy keeps it in place and in `prev/`. Found by a letter-grade pass: the archiving was never built, so a re-run summarize overwrote a summary that can't be regenerated. | Active |
+| D-014 | 2026-10-26 | **A VAD span under 1 s joins its closer neighbour** (the previous one on a tie) only across a gap of at most 1.0 s (`MERGE_GAP_S` in `ascolta/transcribe.py`), and only if the merged chunk stays within 10 s. Otherwise it stays a chunk of its own. | The old unlimited merge bridged long silences, so one chunk could hold two languages and Whisper decoded the silence. Found by a letter-grade pass. | Active |
 
 ## Parked
 
