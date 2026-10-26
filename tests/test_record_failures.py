@@ -115,6 +115,22 @@ def test_a_failed_unlink_notifies_and_the_switch_is_still_recorded(
     ]
 
 
+def test_an_unlink_that_exits_non_zero_notifies(
+    monkeypatch: pytest.MonkeyPatch, notes: list[str]
+) -> None:
+    def pw_link(cmd: tuple[str, ...], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if kwargs.get("check"):
+            raise subprocess.CalledProcessError(1, cmd)
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(record, "_out", lambda *cmd: "speakers")
+    monkeypatch.setattr(record, "_link", lambda src, dst: None)
+    monkeypatch.setattr(record.subprocess, "run", pw_link)
+    capture: dict[str, Any] = {"sink_switches": []}
+    assert record._follow_sink("headset", "node", capture, set()) == "speakers"
+    assert notes[0] == "the old output is still linked; both are recorded on the right channel"
+
+
 def test_the_recording_carries_on_through_failed_switches(
     monkeypatch: pytest.MonkeyPatch, notes: list[str], tmp_path: Path
 ) -> None:

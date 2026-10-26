@@ -168,7 +168,7 @@ def _follow_sink(sink: str, node: str, capture: dict[str, Any], failed: set[str]
             notify("sink switch failed, still recording the previous output")
         return sink
     try:
-        _run("pw-link", "-d", f"{sink}:monitor_FL", f"{node}:input_FR", check=False)
+        _run("pw-link", "-d", f"{sink}:monitor_FL", f"{node}:input_FR")
     except (StageError, OSError, subprocess.CalledProcessError):
         notify("the old output is still linked; both are recorded on the right channel")
     capture["sink_switches"].append({"at": now(), "sink": current})

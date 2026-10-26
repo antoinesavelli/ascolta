@@ -70,6 +70,14 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - Summarize notifies when it regenerates a summary, records `keep_alive` in `run.json`, and counts the JSON
   schema in its length estimate (`8ced82c`).
 - Tests added: `test_chunks.py`, `test_record_failures.py`, `test_orchestration.py`, `test_pin_check.py`.
+- An independent delta re-grade put the repo at A (94), every domain at 92 or above.
+- Polish from that re-grade:
+  - A short span falls back to its other neighbour when the closer one would pass 10 s (D-014). Translate's
+    `needs_gpu` and `run` share one `todo()` rule (`ca3ad22`).
+  - A VRAM-check `StageError` is recorded as `failed` in `run.json`. `--pending` carries on past any crash,
+    printing only `safe_trace` (`838f934`).
+  - A failed removal of the old link after an output switch notifies (a non-zero `pw-link -d` too), and
+    `capture` records the `pw-record` node name (`dbb5ba3` and the docs commit).
 
 **Parked for the owner:**
 - The Italian FLEURS clip test (design test 5): it needs a clip the owner picks.

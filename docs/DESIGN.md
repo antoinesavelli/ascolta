@@ -38,7 +38,7 @@ notes, search or story archive.
      can clip.
   3. The recorder reads the PCM from stdout and encodes it with PyAV as 64 kbps Opus into `audio.opus`:
      26 MB/hour (tested), no ffmpeg needed.
-  4. `run.json` records the source, sink and port names.
+  4. `run.json` records the source, sink and `pw-record` node names (`capture`: `mic`, `sink`, `node`).
 - **Plan B (decided 2026-10-24):** if the `pw-link` routing fails in phase 0, record two mono files
   instead, `mic.opus` and `remote.opus`, each from its own `pw-record`, with each start time in `run.json`.
 - **Test results:** only the linked ports carried audio. A 440 Hz tone played into the headphones read
@@ -59,7 +59,9 @@ notes, search or story archive.
 - **Follow the default sink:** every 10 s, compare `pactl get-default-sink` with the linked sink. If it
   changed, link the new monitor first, then remove the old link, and log the switch in `run.json`. If the
   switch fails (an error, a timeout or a missing binary), the old link stays, recording continues, and the
-  notice "sink switch failed, still recording the previous output" is sent once per output.
+  notice "sink switch failed, still recording the previous output" is sent once per output. If the switch
+  succeeds but removing the old link fails, both outputs are summed on the right channel and the notice
+  "the old output is still linked; both are recorded on the right channel" is sent.
 - **Timeouts:** `pactl` and `pw-link` run with a 10 s timeout (`record.TIMEOUT_S`); a timeout raises a
   `StageError` naming the command, except during a sink switch, where the rule above applies.
 - **Fail loud with a desktop notification (`notify-send`):** best effort. Every notice also goes to stderr,
@@ -90,10 +92,10 @@ notes, search or story archive.
 - **Chunks:** split speech with Silero VAD (`faster_whisper.vad`, ships with faster-whisper):
   - `min_silence_duration_ms=300`, `max_speech_duration_s=10` (so a chunk holds one language), and
     `min_speech_duration_ms=250`.
-  - A span under 1 s joins its closer neighbour (the previous one on a tie), before detecting the
-    language, only across a gap of at most 1.0 s (`MERGE_GAP_S`) and only if the merged chunk stays within
-    10 s. Otherwise it stays a chunk of its own, so a chunk never bridges a long silence where the language
-    may switch (D-014).
+  - Before detecting the language, a span under 1 s tries its closer neighbour (the previous one on a
+    tie), then the other, and joins the first that is within a gap of at most 1.0 s (`MERGE_GAP_S`) and
+    keeps the merged chunk within 10 s. With neither it stays a chunk of its own, so a chunk never bridges
+    a long silence where the language may switch (D-014).
   - Decode each chunk on its own.
   - Tested: without VAD, noise came back as "Thank you for watching…" (tagged `nn`); with VAD, the same
     noise produced no segments.
@@ -222,7 +224,9 @@ the inputs (including the profile), status, start/end times, error.
 - **Done:** a stage counts as done only if the input sha256 it recorded matches its current inputs.
   Otherwise it is stale, and so is every stage after it. `ascolta process` re-runs stale or missing
   stages; `ascolta process --pending` does that for every call. A StageError on one call (a corrupt
-  `run.json`, say) is printed for that call, the other calls still run, and the exit code is 1.
+  `run.json`, say) is printed for that call, the other calls still run, and the exit code is 1. Any other
+  exception is printed as `<call>: crashed: <type and code locations>` (`safe_trace`, never its message),
+  and the loop goes on too.
 - **Corrupt `run.json`:** one that doesn't parse, or isn't a JSON object, raises
   `StageError("<call>: run.json is corrupt")` from `read_run`, so `is_done`, `person_of` and `update_run`
   raise it too. `ascolta record` counts such a call as unfinished and still starts.
@@ -233,10 +237,12 @@ the inputs (including the profile), status, start/end times, error.
     stages, count memory Ollama already holds (`size_vram` from `/api/ps`) as free, since Ollama evicts
     its own model.
   - A stage module may define `needs_gpu(call)`; `run_stage` waits for VRAM only when it returns True, and
-    a module without it counts as True. Translate returns True when a segment is non-English, has a low
-    language probability, or is relabelled from English, so a call with nothing to translate skips the wait.
+    a module without it counts as True. Translate's `needs_gpu` and `run` share one rule (`relabel_all`,
+    then `todo`): a segment goes to the translator when it is non-English, has a low language probability,
+    or is relabelled from English, so a call with nothing to translate skips the wait.
   - `nvidia-smi` and `notify-send` run with a 10 s timeout. A hung `notify-send` is ignored, like a missing
-    one; any `nvidia-smi` failure becomes `StageError("nvidia-smi failed: <type>")`.
+    one; any `nvidia-smi` failure becomes `StageError("nvidia-smi failed: <type>")`, and the stage is
+    recorded as `failed` in `run.json`.
   - If short, notify and wait up to 30 minutes (local agents share this GPU). Past that, the stage fails
     and stays pending, and `ascolta process --pending` picks it up later.
   - Ollama here keeps one model loaded (`OLLAMA_MAX_LOADED_MODELS=1`) and swapped one model for the other
@@ -448,8 +454,8 @@ naming the variable; set, a clip that is missing fails.
    - An English sentence stays `en`.
    - An `en`-labelled French sentence gets relabelled and translated.
    - An Italian FLEURS clip gets "⚠ other language".
-   - Chunking (`tests/test_chunks.py`): a span under 1 s joins its closer neighbour only across a gap of at
-     most 1.0 s and within 10 s, and never bridges a longer silence (D-014).
+   - Chunking (`tests/test_chunks.py`): a span under 1 s joins a neighbour (the closer one first, then the
+     other) only across a gap of at most 1.0 s and within 10 s, and never bridges a longer silence (D-014).
 6. **Routing** (needs PipeWire): a `pw-loopback` virtual sink stands in for the call, playing a tone. The
    right channel reads it; the left doesn't.
 7. **Staleness and pins**, on a fake call folder:
