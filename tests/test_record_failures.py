@@ -97,6 +97,24 @@ def test_a_sink_switch_links_the_new_output_before_unlinking_the_old(
     assert [s["sink"] for s in capture["sink_switches"]] == ["speakers"]
 
 
+def test_a_failed_unlink_notifies_and_the_switch_is_still_recorded(
+    monkeypatch: pytest.MonkeyPatch, notes: list[str]
+) -> None:
+    def unlink_fails(*cmd: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise OSError("pw-link")
+
+    monkeypatch.setattr(record, "_out", lambda *cmd: "speakers")
+    monkeypatch.setattr(record, "_link", lambda src, dst: None)
+    monkeypatch.setattr(record, "_run", unlink_fails)
+    capture: dict[str, Any] = {"sink_switches": []}
+    assert record._follow_sink("headset", "node", capture, set()) == "speakers"
+    assert [s["sink"] for s in capture["sink_switches"]] == ["speakers"]
+    assert notes == [
+        "the old output is still linked; both are recorded on the right channel",
+        "the output device changed; the recording follows it",
+    ]
+
+
 def test_the_recording_carries_on_through_failed_switches(
     monkeypatch: pytest.MonkeyPatch, notes: list[str], tmp_path: Path
 ) -> None:
@@ -191,6 +209,14 @@ def test_a_corrupt_old_call_does_not_block_a_recording(
     monkeypatch.setattr(calls, "read_run", corrupt)
     monkeypatch.setattr(record, "_encode", lambda *args: None)
     assert record.record("new").name.endswith("_new")
+
+
+def test_the_capture_record_names_the_pw_record_node(
+    monkeypatch: pytest.MonkeyPatch, recorder: None, data: Path
+) -> None:
+    monkeypatch.setattr(record, "_encode", lambda *args: None)
+    call = record.record("tester")
+    assert calls.read_run(call)["capture"]["node"] == f"ascolta-{record.os.getpid()}"
 
 
 def test_pending_carries_on_past_a_corrupt_call(

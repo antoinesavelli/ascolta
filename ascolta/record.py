@@ -11,7 +11,6 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import suppress
 from pathlib import Path
 from typing import IO, Any
 
@@ -168,8 +167,10 @@ def _follow_sink(sink: str, node: str, capture: dict[str, Any], failed: set[str]
             failed.add(current)
             notify("sink switch failed, still recording the previous output")
         return sink
-    with suppress(StageError, OSError):  # a stale old link only adds the old output's sound
+    try:
         _run("pw-link", "-d", f"{sink}:monitor_FL", f"{node}:input_FR", check=False)
+    except (StageError, OSError, subprocess.CalledProcessError):
+        notify("the old output is still linked; both are recorded on the right channel")
     capture["sink_switches"].append({"at": now(), "sink": current})
     notify("the output device changed; the recording follows it")
     return current
@@ -257,6 +258,7 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
     capture = {
         "mic": mic,
         "sink": sink,
+        "node": node,
         "started": now(),
         "warnings": warnings,
         "sink_switches": [],
