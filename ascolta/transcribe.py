@@ -35,10 +35,10 @@ def speakers(path: Path) -> list[tuple[str, np.ndarray]]:
 
 
 def chunks(audio: np.ndarray) -> list[tuple[int, int]]:
-    """VAD speech spans in samples. A span under 1 s joins the neighbour with the smaller gap
-    (the previous one on a tie) when that gap is at most MERGE_GAP_S and the merged chunk stays
-    within max_speech_duration_s; otherwise it stays a chunk of its own, so a chunk never bridges
-    a long silence where the language may switch."""
+    """VAD speech spans in samples. A span under 1 s tries the neighbour with the smaller gap
+    (the previous one on a tie), then the other, and joins the first whose gap is at most
+    MERGE_GAP_S and whose merged chunk stays within max_speech_duration_s; with neither it stays
+    a chunk of its own, so a chunk never bridges a long silence where the language may switch."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     spans = [
@@ -62,17 +62,18 @@ def chunks(audio: np.ndarray) -> list[tuple[int, int]]:
 def _short_joins(
     start: int, end: int, prev: tuple[int, int] | None, after: list[tuple[int, int]]
 ) -> Literal["prev", "next"] | None:
-    """Which neighbour a span joins under chunks()' merge rule, or None to keep it apart."""
+    """Which neighbour a span joins under chunks()' merge rule: the preferred one (smaller gap,
+    the previous on a tie) if it qualifies, else the other one, else None to keep it apart."""
     if end - start >= SR:
         return None
     max_gap, max_len = MERGE_GAP_S * SR, VAD["max_speech_duration_s"] * SR
     prev_gap = start - prev[1] if prev else math.inf
     next_gap = after[0][0] - end if after else math.inf
-    if prev and prev_gap <= next_gap:
-        return "prev" if prev_gap <= max_gap and end - prev[0] <= max_len else None
-    if after and next_gap <= max_gap and after[0][1] - start <= max_len:
-        return "next"
-    return None
+    prev_ok = prev is not None and prev_gap <= max_gap and end - prev[0] <= max_len
+    next_ok = bool(after) and next_gap <= max_gap and after[0][1] - start <= max_len
+    if prev_ok and (prev_gap <= next_gap or not next_ok):
+        return "prev"
+    return "next" if next_ok else None
 
 
 def choose_language(model: Any, audio: np.ndarray) -> tuple[str, float, float, float]:

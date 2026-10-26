@@ -121,31 +121,40 @@ def translate_all(
             s["flags"].append("untranslated")
 
 
-def needs_gpu(call: Path) -> bool:
-    """At least one segment goes to the translator; without one, run_stage skips the VRAM wait."""
-    segments = json.loads((call / "segments.json").read_text())["segments"]
-    return any(
-        s["lang"] != "en" or s["lang_prob"] < LOW_LANGUAGE or relabel(s["text"]) for s in segments
-    )
-
-
-def run(call: Path) -> dict[str, Any]:
-    data = json.loads((call / "segments.json").read_text())
-    segments = data["segments"]
+def relabel_all(segments: list[dict[str, Any]]) -> None:
+    """Set the real language on each `en`-labelled segment that relabel() catches, and flag it."""
     for s in segments:
         lang = relabel(s["text"]) if s["lang"] == "en" else None
         if lang:
             s["lang"] = lang
             s["flags"].append("language relabelled")
+
+
+def todo(segments: list[dict[str, Any]]) -> list[int]:
+    """Indices of the segments that go to the translator (call relabel_all first)."""
+    return [i for i, s in enumerate(segments) if s["lang"] != "en" or s["lang_prob"] < LOW_LANGUAGE]
+
+
+def needs_gpu(call: Path) -> bool:
+    """At least one segment goes to the translator; without one, run_stage skips the VRAM wait."""
+    segments = json.loads((call / "segments.json").read_text())["segments"]
+    relabel_all(segments)  # this copy is never written back
+    return bool(todo(segments))
+
+
+def run(call: Path) -> dict[str, Any]:
+    data = json.loads((call / "segments.json").read_text())
+    segments = data["segments"]
+    relabel_all(segments)
     cfg = load_models()["translator"]
-    todo = [i for i, s in enumerate(segments) if s["lang"] != "en" or s["lang_prob"] < LOW_LANGUAGE]
+    pending = todo(segments)
     options = {"temperature": 0, "seed": SEED, "num_ctx": cfg["num_ctx"]}
-    if todo:
+    if pending:
         ollama.check_pin(cfg["name"], cfg["digest"])
     try:
-        translate_all(segments, todo, cfg["name"], options)
+        translate_all(segments, pending, cfg["name"], options)
     finally:
-        if todo:
+        if pending:
             ollama.unload(cfg["name"])
     write_json(call / "transcript.json", data)
     write_atomic(call / "transcript.md", render(call, segments))

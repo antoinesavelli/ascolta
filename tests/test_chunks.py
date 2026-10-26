@@ -44,5 +44,10 @@ def test_merge_past_the_length_cap_does_not_happen(monkeypatch: pytest.MonkeyPat
     assert run_chunks(monkeypatch, [(0, 0.5), (0.7, 10.5)]) == [(0, 0.5), (0.7, 10.5)]
 
 
+def test_short_span_falls_back_to_the_other_neighbour(monkeypatch: pytest.MonkeyPatch) -> None:
+    spans = [(0, 9.8), (10.0, 10.5), (10.7, 12)]
+    assert run_chunks(monkeypatch, spans) == [(0, 9.8), (10.0, 12)]
+
+
 def test_no_speech_gives_no_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     assert run_chunks(monkeypatch, []) == []
