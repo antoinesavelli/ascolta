@@ -16,7 +16,7 @@ import sys
 import time
 import traceback
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -182,7 +182,8 @@ def notify(message: str) -> None:
     """Desktop notification plus a stderr line. Callers pass counts and names only, never call content."""
     print(f"ascolta: {message}", file=sys.stderr)
     if os.environ.get("ASCOLTA_NOTIFY", "1") != "0":
-        subprocess.run(["notify-send", "Ascolta", message], check=False)
+        with suppress(OSError):  # best effort: without notify-send the stderr line still stands
+            subprocess.run(["notify-send", "Ascolta", message], check=False)
 
 
 def free_vram_gb(count_ollama: bool) -> float:

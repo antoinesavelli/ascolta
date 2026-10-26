@@ -40,6 +40,17 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - Two routes depend on what you do yourself, in the app's browser pane and in commands you run outside the
   sandbox: open no call files in either.
 
+## Hardening (2026-10-26, from the letter-grade pass)
+
+- Re-processing copies a stage's old outputs to `<call>/prev/` before it re-runs (`calls.archive_outputs`).
+- `notify` is best effort: without `notify-send` the stderr line still prints and nothing raises.
+- An unreadable or malformed recording PID file counts as stale: removed with the notice, so a truncated
+  write no longer blocks `record` and `stop`.
+- `record` checks `pw-record`'s pipe with a `StageError`, not an `assert`.
+- `summarize.validate` checks types and the `owner` enum, naming the field, never its value.
+- The translator rejects a reply that echoes a CONTEXT line of 3+ words; the segment gets "⚠ untranslated".
+- Pinned by `tests/test_hardening.py`.
+
 ## Description and topics (drafts for the owner's approval)
 
 - **GitHub About** (= `pyproject.toml` `description`): see `pyproject.toml`.

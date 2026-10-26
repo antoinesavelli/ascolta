@@ -57,7 +57,8 @@ notes, search or story archive.
     will fire at the start of calls and in silent stretches.
 - **Follow the default sink:** every 10 s, compare `pactl get-default-sink` with the linked sink. If it
   changed, relink the monitor and log the switch in `run.json`.
-- **Fail loud with a desktop notification (`notify-send`):**
+- **Fail loud with a desktop notification (`notify-send`):** best effort. Every notice also goes to stderr,
+  and a missing `notify-send` costs only the desktop notice; the run goes on.
   - A channel delivers exact zeros for 5 s (muted or unlinked).
   - Or a channel's peak stays below −60 dBFS for 3 minutes.
   - At start, warn unless the default sink's `device.icon_name` is `audio-headphones` (true for this
@@ -67,6 +68,7 @@ notes, search or story archive.
 - **PID file:** `transcripts/.recording.pid` holds `pw-record`'s PID and start time.
   - `ascolta stop` sends SIGINT only if `/proc/<pid>/cmdline` is `pw-record` and the start time matches.
   - `ascolta record` refuses to start while a live PID file exists, and removes a stale one with a notice.
+    An unreadable or malformed file (a truncated write, say) counts as stale.
 - **Stopping:**
   - Ctrl+C stops `pw-record`. The recorder ignores SIGINT, reads to the end of its input, closes the file,
     then starts processing.
@@ -119,7 +121,10 @@ notes, search or story archive.
     (`keep_alive: 0`), so the GPU is free for the next stage and for other jobs. `keep_alive: 0` on every
     request would reload the 15 GB model for each segment.
 - **Output check:** reject a translation that is empty, identical to the source, or outside 0.5–2× the
-  source length. A rejected segment keeps its original text and gets "⚠ untranslated".
+  source length, or that holds a CONTEXT line word for word (casefolded, punctuation and spacing ignored):
+  the model echoed a neighbour instead of translating the target. Context lines under 3 words ("Okay.")
+  don't count, since a real translation often contains them. A rejected segment keeps its original text
+  and gets "⚠ untranslated".
 
 #### 4. Summarize — SUMMARIZER
 
@@ -128,6 +133,9 @@ notes, search or story archive.
   - `owner` = `me` | `remote` | `unknown`.
   - `ts` has `pattern` `^[0-9]{1,3}:[0-9]{2}$`.
   - The summary is in English.
+- **Reply check:** code checks the reply again rather than trusting the grammar: a JSON object, every
+  required field present and a string, `owner` one of the three values. A failure stops the stage with a
+  message that names the field, never its value (a value can carry call content).
 - **Settings:**
   - Set `think` explicitly (gpt-oss: low/medium/high).
   - `num_predict` 8192 (thinking tokens count against it); stop with an error if `done_reason` is

@@ -56,12 +56,12 @@ def live_recording() -> int | None:
     path = pid_file()
     if not path.is_file():
         return None
-    pid_text, start = path.read_text().split()
-    pid = int(pid_text)
     try:
+        pid_text, start = path.read_text().split()
+        pid = int(pid_text)
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        cmdline = b""
+    except (OSError, ValueError):  # an unreadable or malformed file, or the process is gone: stale
+        pid, start, cmdline = 0, "", b""
     if cmdline.startswith(b"pw-record") and _start_time(pid) == start:
         return pid
     path.unlink()
@@ -244,7 +244,8 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
         print(
             f"ascolta: recording {call.name}; stop with Ctrl+C or `ascolta stop`", file=sys.stderr
         )
-        assert rec.stdout is not None
+        if rec.stdout is None:
+            raise StageError("pw-record started without an output pipe")
         _encode(rec.stdout, call / "audio.opus", capture, node, follow)
     finally:
         if rec.poll() is None:
