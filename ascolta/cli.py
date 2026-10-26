@@ -65,9 +65,14 @@ def main(argv: list[str] | None = None) -> None:
             run_stage(args.name, args.call.resolve())
             ok = True
         elif args.pending:
-            pending = [c for c in all_calls() if not all(is_done(c, s) for s in STAGES)]
-            results = [process(c) for c in pending]  # every call runs; none is skipped
-            ok = all(results)
+            ok = True
+            for call in all_calls():  # every call runs: one that fails or is corrupt stops no other
+                try:
+                    if not all(is_done(call, s) for s in STAGES):
+                        ok = process(call) and ok
+                except StageError as err:
+                    print(f"ascolta: {err}", file=sys.stderr)
+                    ok = False
         elif args.target is not None:
             target = args.target.resolve()
             ok = process(target if target.is_dir() else import_audio(target, args.person))
