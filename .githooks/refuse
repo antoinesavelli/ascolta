@@ -1,5 +1,6 @@
 # Paths pre-commit refuses (bash globs, one per line, any letter case). Call data and audio never enter git.
 transcripts/*
+*/transcripts/*
 *.opus
 *.ogg
 *.wav

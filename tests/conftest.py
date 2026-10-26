@@ -7,12 +7,22 @@ import os
 import subprocess
 import sys
 import wave
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_repo_transcripts() -> Iterator[None]:
+    """Fail the run if a test created <repo>/transcripts; only its existence is checked, nothing is read."""
+    path = REPO / "transcripts"
+    existed = path.exists()
+    yield
+    assert existed or not path.exists(), f"a test created {path}: tests write to ASCOLTA_DATA only"
 
 
 @pytest.fixture(autouse=True)
