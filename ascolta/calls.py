@@ -65,8 +65,17 @@ def load_models() -> dict[str, dict[str, Any]]:
     return models
 
 
+def check_person(person: str) -> None:
+    """A person name becomes a folder and a file name: refuse anything that could leave the data folder."""
+    if not person or person.startswith(".") or any(c in person for c in "/\\\0"):
+        raise StageError(
+            "a person name must be non-empty, not start with '.', and hold no /, \\ or NUL"
+        )
+
+
 def load_profile(person: str) -> tuple[dict[str, Any], bytes]:
     """The person's profile and its raw bytes (empty when there is no profile file)."""
+    check_person(person)
     path = data_dir() / "people" / f"{person}.yaml"
     raw = path.read_bytes() if path.is_file() else b""
     profile = (yaml.safe_load(raw) if raw else None) or {}
@@ -92,7 +101,12 @@ def write_json(path: Path, obj: Any) -> None:
 
 def read_run(call: Path) -> dict[str, Any]:
     path = call / "run.json"
-    run = json.loads(path.read_text()) if path.is_file() else {}
+    try:
+        run = json.loads(path.read_text()) if path.is_file() else {}
+    except ValueError:
+        run = None
+    if not isinstance(run, dict):
+        raise StageError(f"{call.name}: run.json is corrupt")
     run.setdefault("stages", {})
     return run
 
@@ -108,6 +122,7 @@ def person_of(call: Path) -> str:
 
 
 def new_call(person: str) -> Path:
+    check_person(person)
     call = data_dir() / f"{datetime.now():%Y-%m-%d_%H%M%S}_{person}"
     call.mkdir(mode=0o700)
     update_run(call, person=person)
@@ -182,17 +197,22 @@ def notify(message: str) -> None:
     """Desktop notification plus a stderr line. Callers pass counts and names only, never call content."""
     print(f"ascolta: {message}", file=sys.stderr)
     if os.environ.get("ASCOLTA_NOTIFY", "1") != "0":
-        with suppress(OSError):  # best effort: without notify-send the stderr line still stands
-            subprocess.run(["notify-send", "Ascolta", message], check=False)
+        # best effort: without a working notify-send the stderr line still stands
+        with suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["notify-send", "Ascolta", message], check=False, timeout=10)
 
 
 def free_vram_gb(count_ollama: bool) -> float:
-    out = subprocess.run(
-        ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout
+    except (subprocess.SubprocessError, OSError) as err:
+        raise StageError(f"nvidia-smi failed: {type(err).__name__}") from None
     free = int(out.split()[0]) / 1024
     if count_ollama:
         from ascolta import ollama
@@ -225,25 +245,35 @@ def run_stage(stage: str, call: Path) -> None:
             raise StageError(
                 f"{call.name}: {stage} input {Path(err.filename).name} is missing"
             ) from None
-        if stage in MODEL_OF:
-            try:
-                wait_for_vram(stage, call.name)
-            except VramTimeout as err:
-                update_run(call, stage, status="waiting-timeout", error=str(err), finished=now())
-                raise
-        archive_outputs(call, stage)
-        update_run(call, stage, status="running", started=now(), error=None)
-        try:
-            info = module.run(call)
-        except StageError as err:
-            update_run(call, stage, status="failed", error=str(err), finished=now())
-            raise
-        except Exception as err:
-            update_run(call, stage, status="failed", error=safe_trace(err), finished=now())
-            raise
-        update_run(call, stage, status="done", inputs_sha256=digest, finished=now(), **info)
+        done = read_run(call)["stages"].get(stage, {})
+        if done.get("status") == "done" and done.get("inputs_sha256") == digest:
+            info = done  # another run finished it since the caller checked
+        else:
+            info = _run_locked(module, stage, call, digest)
     counts = ", ".join(f"{v} {k}" for k, v in info.get("counts", {}).items())
     print(f"ascolta: {call.name}: {stage} done ({counts})", file=sys.stderr)
+
+
+def _run_locked(module: Any, stage: str, call: Path, digest: str) -> dict[str, Any]:
+    """Wait for VRAM when the stage needs the GPU, run it, and record the outcome; the lock is held."""
+    if stage in MODEL_OF and getattr(module, "needs_gpu", lambda call: True)(call):
+        try:
+            wait_for_vram(stage, call.name)
+        except VramTimeout as err:
+            update_run(call, stage, status="waiting-timeout", error=str(err), finished=now())
+            raise
+    archive_outputs(call, stage)
+    update_run(call, stage, status="running", started=now(), error=None)
+    try:
+        info: dict[str, Any] = module.run(call)
+    except StageError as err:
+        update_run(call, stage, status="failed", error=str(err), finished=now())
+        raise
+    except Exception as err:
+        update_run(call, stage, status="failed", error=safe_trace(err), finished=now())
+        raise
+    update_run(call, stage, status="done", inputs_sha256=digest, finished=now(), **info)
+    return info
 
 
 def safe_trace(err: BaseException) -> str:

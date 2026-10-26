@@ -110,7 +110,9 @@ def test_too_long_a_transcript_stops_before_any_chat(data: Path, summarizer: dic
 
 def test_a_transcript_just_under_the_limit_reaches_the_model(data: Path, summarizer: dict) -> None:
     words = "word " * (
-        int(summarize.MAX_PROMPT_SHARE * NUM_CTX) * summarize.CHARS_PER_TOKEN // 5 - 200
+        int(summarize.MAX_PROMPT_SHARE * NUM_CTX) * summarize.CHARS_PER_TOKEN // 5
+        - 200
+        - len(json.dumps(summarize.SCHEMA)) // 5
     )
     summarize.run(fake_call(data, [segment(4.0, words)]))
     assert summarizer["calls"] == 1

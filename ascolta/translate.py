@@ -121,6 +121,14 @@ def translate_all(
             s["flags"].append("untranslated")
 
 
+def needs_gpu(call: Path) -> bool:
+    """At least one segment goes to the translator; without one, run_stage skips the VRAM wait."""
+    segments = json.loads((call / "segments.json").read_text())["segments"]
+    return any(
+        s["lang"] != "en" or s["lang_prob"] < LOW_LANGUAGE or relabel(s["text"]) for s in segments
+    )
+
+
 def run(call: Path) -> dict[str, Any]:
     data = json.loads((call / "segments.json").read_text())
     segments = data["segments"]
