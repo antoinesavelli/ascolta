@@ -262,6 +262,9 @@ def _run_locked(module: Any, stage: str, call: Path, digest: str) -> dict[str, A
         except VramTimeout as err:
             update_run(call, stage, status="waiting-timeout", error=str(err), finished=now())
             raise
+        except StageError as err:
+            update_run(call, stage, status="failed", error=str(err), finished=now())
+            raise
     archive_outputs(call, stage)
     update_run(call, stage, status="running", started=now(), error=None)
     try:

@@ -12,8 +12,8 @@ import subprocess
 import pytest
 from conftest import fake_call, load, segment
 
-from ascolta import calls, ollama, summarize, translate
-from ascolta.calls import StageError
+from ascolta import calls, cli, ollama, summarize, translate
+from ascolta.calls import StageError, new_call
 
 SECRET = "I will call the bank on Monday morning."
 SUMMARY = {
@@ -82,6 +82,59 @@ def test_a_stage_without_the_hook_waits_for_vram(data, waits, fake_ollama) -> No
     call = fake_call(data, [segment(5, SECRET)])
     calls.run_stage("summarize", call)
     assert waits == ["summarize"]
+
+
+def test_a_failed_vram_check_is_recorded(data, monkeypatch) -> None:
+    call = call_with_segments(data, segment(5, SECRET))
+
+    def broken(stage, label):
+        raise StageError("nvidia-smi failed: CalledProcessError")
+
+    monkeypatch.setattr(calls, "wait_for_vram", broken)
+    with pytest.raises(StageError, match="nvidia-smi failed"):
+        calls.run_stage("summarize", call)
+    info = calls.read_run(call)["stages"]["summarize"]
+    assert info["status"] == "failed"
+    assert info["error"] == "nvidia-smi failed: CalledProcessError"
+
+
+# `--pending` carries on past any error in one call
+
+
+def two_calls(monkeypatch, first_raises: BaseException) -> list:
+    first, second = new_call("first"), new_call("second")
+    for call in (first, second):
+        (call / "audio.opus").write_bytes(b"")
+    processed: list = []
+
+    def fake_process(call):
+        processed.append(call)
+        if call == first:
+            raise first_raises
+        return True
+
+    monkeypatch.setattr(cli, "process", fake_process)
+    return [first, second, processed]
+
+
+def test_pending_carries_on_past_a_crash_without_logging_its_message(
+    data, monkeypatch, capsys
+) -> None:
+    first, second, processed = two_calls(monkeypatch, RuntimeError("SECRET TEXT"))
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["process", "--pending"])
+    assert processed == [first, second]
+    assert exit_.value.code == 1
+    err = capsys.readouterr().err
+    assert f"{first.name}: crashed: RuntimeError" in err
+    assert "SECRET TEXT" not in err
+
+
+def test_pending_stops_on_keyboard_interrupt(data, monkeypatch) -> None:
+    first, _second, processed = two_calls(monkeypatch, KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["process", "--pending"])
+    assert processed == [first]
 
 
 # R4: a stage already done with the same input is skipped under the lock

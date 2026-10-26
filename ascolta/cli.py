@@ -66,12 +66,15 @@ def main(argv: list[str] | None = None) -> None:
             ok = True
         elif args.pending:
             ok = True
-            for call in all_calls():  # every call runs: one that fails or is corrupt stops no other
+            for call in all_calls():  # every call runs: a failure or crash stops no other
                 try:
                     if not all(is_done(call, s) for s in STAGES):
                         ok = process(call) and ok
                 except StageError as err:
                     print(f"ascolta: {err}", file=sys.stderr)
+                    ok = False
+                except Exception as err:
+                    print(f"ascolta: {call.name}: crashed: {safe_trace(err)}", file=sys.stderr)
                     ok = False
         elif args.target is not None:
             target = args.target.resolve()
