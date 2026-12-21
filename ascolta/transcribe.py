@@ -5,8 +5,9 @@ Depends on: faster-whisper (Silero VAD, detect_language), PyAV, models.yaml `tra
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import av
 import numpy as np
@@ -16,6 +17,7 @@ from ascolta.calls import audio_file, load_models, load_profile, person_of, writ
 SR = 16000
 LANGS = ("en", "fr", "es")
 VAD = {"min_silence_duration_ms": 300, "max_speech_duration_s": 10, "min_speech_duration_ms": 250}
+MERGE_GAP_S = 1.0  # longest silence a short span is merged across (D-014)
 OTHER_LANGUAGE, MIXED, LOW_LANGUAGE = 0.5, 0.3, 0.7
 NO_SPEECH, LOW_LOGPROB = 0.6, -1.0
 
@@ -33,17 +35,45 @@ def speakers(path: Path) -> list[tuple[str, np.ndarray]]:
 
 
 def chunks(audio: np.ndarray) -> list[tuple[int, int]]:
-    """VAD speech spans in samples; a span under 1 s is merged into its neighbour."""
+    """VAD speech spans in samples. A span under 1 s tries the neighbour with the smaller gap
+    (the previous one on a tie), then the other, and joins the first whose gap is at most
+    MERGE_GAP_S and whose merged chunk stays within max_speech_duration_s; with neither it stays
+    a chunk of its own, so a chunk never bridges a long silence where the language may switch."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
+    spans = [
+        (s["start"], s["end"])
+        for s in get_speech_timestamps(audio, VadOptions(**VAD), sampling_rate=SR)
+    ]
     merged: list[tuple[int, int]] = []
-    for span in get_speech_timestamps(audio, VadOptions(**VAD), sampling_rate=SR):
-        start, end = span["start"], span["end"]
-        if merged and (end - start < SR or merged[-1][1] - merged[-1][0] < SR):
+    carry: int | None = None  # start of a short span that joins the next one
+    for i, (start, end) in enumerate(spans):
+        start, carry = (start if carry is None else carry), None
+        side = _short_joins(start, end, merged[-1] if merged else None, spans[i + 1 : i + 2])
+        if side == "prev":
             merged[-1] = (merged[-1][0], end)
+        elif side == "next":
+            carry = start
         else:
             merged.append((start, end))
     return merged
+
+
+def _short_joins(
+    start: int, end: int, prev: tuple[int, int] | None, after: list[tuple[int, int]]
+) -> Literal["prev", "next"] | None:
+    """Which neighbour a span joins under chunks()' merge rule: the preferred one (smaller gap,
+    the previous on a tie) if it qualifies, else the other one, else None to keep it apart."""
+    if end - start >= SR:
+        return None
+    max_gap, max_len = MERGE_GAP_S * SR, VAD["max_speech_duration_s"] * SR
+    prev_gap = start - prev[1] if prev else math.inf
+    next_gap = after[0][0] - end if after else math.inf
+    prev_ok = prev is not None and prev_gap <= max_gap and end - prev[0] <= max_len
+    next_ok = bool(after) and next_gap <= max_gap and after[0][1] - start <= max_len
+    if prev_ok and (prev_gap <= next_gap or not next_ok):
+        return "prev"
+    return "next" if next_ok else None
 
 
 def choose_language(model: Any, audio: np.ndarray) -> tuple[str, float, float, float]:

@@ -34,10 +34,18 @@ READ_BYTES = RATE * FRAME_BYTES // 10  # 0.1 s
 MIC_PORT = "capture_FL"  # the USB mic is mono: both ports carry the voice (checked in phase 0)
 PEAK_FLOOR = int(32768 * 10 ** (-60 / 20))  # −60 dBFS
 ZERO_S, QUIET_S, SINK_POLL_S = 5, 180, 10
+TIMEOUT_S = 10  # pactl and pw-link answer at once; a hung one must not hang the recorder
+
+
+def _run(*cmd: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=check, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise StageError(f"{cmd[0]} gave no answer within {TIMEOUT_S} s") from None
 
 
 def _out(*cmd: str) -> str:
-    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+    return _run(*cmd).stdout.strip()
 
 
 def pid_file() -> Path:
@@ -56,12 +64,12 @@ def live_recording() -> int | None:
     path = pid_file()
     if not path.is_file():
         return None
-    pid_text, start = path.read_text().split()
-    pid = int(pid_text)
     try:
+        pid_text, start = path.read_text().split()
+        pid = int(pid_text)
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        cmdline = b""
+    except (OSError, ValueError):  # an unreadable or malformed file, or the process is gone: stale
+        pid, start, cmdline = 0, "", b""
     if cmdline.startswith(b"pw-record") and _start_time(pid) == start:
         return pid
     path.unlink()
@@ -109,7 +117,7 @@ def _wait_ports(node: str) -> None:
 
 
 def _link(src: str, dst: str) -> None:
-    subprocess.run(["pw-link", src, dst], check=True, capture_output=True)
+    _run("pw-link", src, dst)
 
 
 class LevelWatch:
@@ -143,16 +151,26 @@ class LevelWatch:
             self.alerted[ch].discard(kind)
 
 
-def _follow_sink(sink: str, node: str, capture: dict[str, Any]) -> str:
-    current = _out("pactl", "get-default-sink")
-    if current == sink:
+def _follow_sink(sink: str, node: str, capture: dict[str, Any], failed: set[str]) -> str:
+    """Relink the right channel to a new default output; on failure keep the old link and record on.
+
+    `failed` holds the outputs a switch to already failed, so a lasting failure notifies once.
+    """
+    current = ""
+    try:
+        current = _out("pactl", "get-default-sink")
+        if current == sink:
+            return sink
+        _link(f"{current}:monitor_FL", f"{node}:input_FR")  # the new link first: no gap, no loss
+    except (StageError, subprocess.CalledProcessError, OSError):
+        if current not in failed:
+            failed.add(current)
+            notify("sink switch failed, still recording the previous output")
         return sink
-    subprocess.run(
-        ["pw-link", "-d", f"{sink}:monitor_FL", f"{node}:input_FR"],
-        check=False,
-        capture_output=True,
-    )
-    _link(f"{current}:monitor_FL", f"{node}:input_FR")
+    try:
+        _run("pw-link", "-d", f"{sink}:monitor_FL", f"{node}:input_FR")
+    except (StageError, OSError, subprocess.CalledProcessError):
+        notify("the old output is still linked; both are recorded on the right channel")
     capture["sink_switches"].append({"at": now(), "sink": current})
     notify("the output device changed; the recording follows it")
     return current
@@ -165,6 +183,7 @@ def _encode(
     out = container.add_stream("libopus", rate=RATE, layout="stereo")
     out.bit_rate = 64000
     watch, sink, polled, pts = LevelWatch(), capture["sink"], time.monotonic(), 0
+    failed: set[str] = set()
     try:
         while chunk := stream.read(READ_BYTES):
             samples = np.frombuffer(
@@ -179,21 +198,31 @@ def _encode(
                 container.mux(packet)
             watch.feed(samples)
             if follow and time.monotonic() - polled >= SINK_POLL_S:
-                sink, polled = _follow_sink(sink, node, capture), time.monotonic()
+                sink, polled = _follow_sink(sink, node, capture, failed), time.monotonic()
         for packet in out.encode(None):
             container.mux(packet)
     finally:
         container.close()
 
 
-def record(person: str, mic: str | None = None, sink: str | None = None) -> Path:
+def _unfinished(call: Path) -> bool:
+    try:
+        return not all(is_done(call, s) for s in STAGES)
+    except StageError:  # a corrupt run.json never blocks a recording; process --pending reports it
+        return True
+
+
+def record(
+    person: str, mic: str | None = None, sink: str | None = None, consent: bool = False
+) -> Path:
     """Record until Ctrl+C or `ascolta stop`; returns the new call folder.
 
     `mic` (a full port name) and `sink` default to the system defaults; only a defaulted sink is followed.
+    The CLI refuses to get here without `--consent`; `consent` puts it in the new folder's run.json.
     """
     if live_recording():
         raise StageError("a recording is already running (ascolta stop ends it)")
-    pending = [c for c in all_calls() if not all(is_done(c, s) for s in STAGES)]
+    pending = [c for c in all_calls() if _unfinished(c)]
     if pending:
         print(
             f"ascolta: {len(pending)} call(s) have unfinished stages (ascolta process --pending)",
@@ -205,7 +234,7 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
     warnings = start_warnings(sink)
     for warning in warnings:
         notify(warning)
-    call = new_call(person)
+    call = new_call(person, consent)
     node = f"ascolta-{os.getpid()}"
     rec = subprocess.Popen(
         [
@@ -232,6 +261,7 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
     capture = {
         "mic": mic,
         "sink": sink,
+        "node": node,
         "started": now(),
         "warnings": warnings,
         "sink_switches": [],
@@ -244,8 +274,12 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
         print(
             f"ascolta: recording {call.name}; stop with Ctrl+C or `ascolta stop`", file=sys.stderr
         )
-        assert rec.stdout is not None
+        if rec.stdout is None:
+            raise StageError("pw-record started without an output pipe")
         _encode(rec.stdout, call / "audio.opus", capture, node, follow)
+    except Exception as err:  # the type only: an exception message can carry call content
+        notify(f"recording {call.name} crashed: {type(err).__name__}")
+        raise
     finally:
         if rec.poll() is None:
             rec.send_signal(signal.SIGINT)

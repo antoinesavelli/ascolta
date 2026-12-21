@@ -6,6 +6,7 @@ Depends on: the Ollama server at localhost:11434.
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -21,9 +22,16 @@ def _call(
     request = urllib.request.Request(
         URL + path, data=data, headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        result: dict[str, Any] = json.load(response)
-        return result
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            result: dict[str, Any] = json.load(response)
+            return result
+    except urllib.error.HTTPError as err:  # the status only: the body can echo the prompt
+        raise StageError(f"ollama at {URL}: HTTP {err.code}") from None
+    except OSError as err:  # URLError, a refused connection, a read timeout
+        reason = getattr(err, "reason", err)
+        cause = reason if isinstance(reason, BaseException) else err
+        raise StageError(f"ollama at {URL}: {type(cause).__name__}") from None
 
 
 def check_pin(name: str, digest: str) -> None:

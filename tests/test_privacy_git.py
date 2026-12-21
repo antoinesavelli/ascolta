@@ -43,7 +43,13 @@ def test_pre_commit_hook_rejects_audio_and_call_data(tmp_path: Path) -> None:
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@t",
     }
-    for bad in ("dummy.OPUS", "clip.wav", "transcripts/notes.txt", "transcripts/x.json"):
+    for bad in (
+        "dummy.OPUS",
+        "clip.wav",
+        "transcripts/notes.txt",
+        "transcripts/x.json",
+        "sub/transcripts/x.json",
+    ):
         (repo / bad).parent.mkdir(parents=True, exist_ok=True)
         (repo / bad).write_text("x")
         git("add", bad, cwd=repo)

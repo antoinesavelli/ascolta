@@ -4,8 +4,8 @@ Single owner of dynamic status. Edit in place; nothing else restates it.
 
 **Phase: 0 exit not met; the phase 1 pipeline is built** (2026-10-25). The repo has been brought onto the
 corsu standard (`docs/agents/NEW_REPO.md` in system-library): uv lock, ruff, mypy `--strict`, hooks, CI,
-and a public-ready layout. No remote exists and nothing has been pushed (D-009: creating it is the owner's
-call).
+and a public-ready layout. It is public on GitHub as `antoinesavelli/ascolta` (created 2026-10-26, D-009).
+Since 2026-12-21 a new call, recorded or imported, needs `--consent` (D-016).
 
 **Exit:** phase 2 done (winners pinned in `models.yaml`, older calls re-processed).
 
@@ -40,7 +40,59 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - Two routes depend on what you do yourself, in the app's browser pane and in commands you run outside the
   sandbox: open no call files in either.
 
-## Description and topics (drafts for the owner's approval)
+## Hardening (2026-10-26, from the letter-grade pass)
+
+- Re-processing copies a stage's old outputs to `<call>/prev/` before it re-runs (`calls.archive_outputs`).
+- `notify` is best effort: without `notify-send` the stderr line still prints and nothing raises.
+- An unreadable or malformed recording PID file counts as stale: removed with the notice, so a truncated
+  write no longer blocks `record` and `stop`.
+- `record` checks `pw-record`'s pipe with a `StageError`, not an `assert`.
+- `summarize.validate` checks types and the `owner` enum, naming the field, never its value.
+- The translator rejects a reply that echoes a CONTEXT line of 3+ words; the segment gets "⚠ untranslated".
+- Pinned by `tests/test_hardening.py`.
+
+## Hardening, round 2 (2026-10-26, from an independent letter-grade: B 84)
+
+- A VAD span under 1 s merges only across a gap of at most 1 s and within 10 s (D-014); `tests/test_chunks.py`
+  covers `chunks()` (`6c59c94`).
+- Recorder: a failed sink switch keeps the old link and recording and notifies once per output; `pactl` and
+  `pw-link` time out after 10 s; a recorder crash notifies the exception type only and keeps the audio;
+  `process --pending` goes on past a corrupt `run.json` and exits 1; `record` still starts with one
+  (`856de30`).
+- Git guards: `.githooks/refuse` also refuses `transcripts/` at any depth; the privacy test fails the run if a
+  test created `<repo>/transcripts` (`2a1dfd0`).
+- Orchestration: `run_stage` skips the VRAM wait when the stage's `needs_gpu` returns False (translate, with
+  nothing to translate) and re-checks under the lock that the stage is not already done; `nvidia-smi` and
+  `notify-send` time out after 10 s (`dd17ffb`).
+- Ollama transport errors become a `StageError` naming the URL and the cause, never the response body; a
+  corrupt `run.json` raises `StageError`; `new_call` and `load_profile` reject unsafe person names
+  (`dd17ffb`).
+- Summarize notifies when it regenerates a summary, records `keep_alive` in `run.json`, and counts the JSON
+  schema in its length estimate (`dd17ffb`).
+- Tests added: `test_chunks.py`, `test_record_failures.py`, `test_orchestration.py`, `test_pin_check.py`.
+- An independent delta re-grade put the repo at A (94), every domain at 92 or above.
+- Polish from that re-grade:
+  - A short span falls back to its other neighbour when the closer one would pass 10 s (D-014). Translate's
+    `needs_gpu` and `run` share one `todo()` rule (`490f7cc`).
+  - A VRAM-check `StageError` is recorded as `failed` in `run.json`. `--pending` carries on past any crash,
+    printing only `safe_trace` (`5ea00ef`).
+  - A failed removal of the old link after an output switch notifies (a non-zero `pw-link -d` too), and
+    `capture` records the `pw-record` node name (`e437891` and the docs commit).
+
+**Parked for the owner:**
+- The Italian FLEURS clip test (design test 5): it needs a clip the owner picks.
+- The translator's 80% similarity and 0.5–2× length thresholds reject some correct short or cognate
+  translations.
+- Moving `mmss` out of `translate.py`.
+- Type-checking `tests/`.
+
+**Unverified in the sandbox, to run outside it with `ASCOLTA_CLIPS` set:**
+- `test_language::test_relabelled_french_segment_is_translated`
+- `test_stale_pins::test_wrong_digest_stops_the_ollama_stage`
+- `test_routing::test_tone_on_the_call_sink_lands_on_the_right_only`
+- The 4 clip tests.
+
+## Description and topics (set on GitHub, checked 2026-12-21)
 
 - **GitHub About** (= `pyproject.toml` `description`): see `pyproject.toml`.
 - **Topics:** `speech-to-text`, `faster-whisper`, `ollama`, `local-llm`, `pipewire`, `python`.
