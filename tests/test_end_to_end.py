@@ -36,7 +36,7 @@ def _run_pipeline(
         [np.zeros(len(jfk) + 16000, dtype=np.float32), mono("stereo_diarization.wav")]
     )
     clip = write_stereo(tmp_path_factory.mktemp("clip") / "two_person.wav", jfk, remote)
-    result = cli("process", str(clip), "--person", "tester")
+    result = cli("process", str(clip), "--person", "tester", "--consent")
     from ascolta.calls import all_calls
 
     calls = all_calls()
