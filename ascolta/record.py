@@ -212,10 +212,13 @@ def _unfinished(call: Path) -> bool:
         return True
 
 
-def record(person: str, mic: str | None = None, sink: str | None = None) -> Path:
+def record(
+    person: str, mic: str | None = None, sink: str | None = None, consent: bool = False
+) -> Path:
     """Record until Ctrl+C or `ascolta stop`; returns the new call folder.
 
     `mic` (a full port name) and `sink` default to the system defaults; only a defaulted sink is followed.
+    The CLI refuses to get here without `--consent`; `consent` puts it in the new folder's run.json.
     """
     if live_recording():
         raise StageError("a recording is already running (ascolta stop ends it)")
@@ -231,7 +234,7 @@ def record(person: str, mic: str | None = None, sink: str | None = None) -> Path
     warnings = start_warnings(sink)
     for warning in warnings:
         notify(warning)
-    call = new_call(person)
+    call = new_call(person, consent)
     node = f"ascolta-{os.getpid()}"
     rec = subprocess.Popen(
         [

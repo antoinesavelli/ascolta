@@ -16,10 +16,16 @@ Agent instructions: `AGENTS.md`. Spec: `docs/DESIGN.md`. Decisions: `docs/DECISI
 uv sync
 git config core.hooksPath .githooks        # once per clone
 export ASCOLTA_DATA=<folder for calls and profiles>   # required, no default
-uv run ascolta record <person>             # Ctrl+C or `ascolta stop` ends it, then it processes
-uv run ascolta process <call-dir | audio file>
+uv run ascolta record --consent <person>   # Ctrl+C or `ascolta stop` ends it, then it processes
+uv run ascolta process --consent <audio file>   # import an audio file as a new call
+uv run ascolta process <call-dir>
 uv run ascolta process --pending
 ```
+
+`--consent` states that everyone on the call was told about the recording and agreed. `record`, and `process`
+on an audio file, refuse without it and create nothing; `run.json` keeps the statement and the time. This
+records that you confirmed consent. It does not check it, and the law on recording calls differs by place.
+Processing an existing call folder, or `--pending`, does not ask.
 
 Tests: `uv run pytest -q` skips the tests that need public audio clips. Point `ASCOLTA_CLIPS` at the folder
 holding `jfk.flac`, `multilingual.mp3` and `stereo_diarization.wav` to run them. The tests

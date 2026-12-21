@@ -26,6 +26,10 @@ notes, search or story archive.
 
 #### 1. Capture — `ascolta record <person>`
 
+- **Consent (D-016):** `ascolta record` refuses to start without `--consent`, which states that everyone on the
+  call was told about the recording and agreed. It refuses before any audio is captured or any folder is
+  created. `run.json` keeps the statement and the time under `consent`. This records that the user confirmed
+  consent; it does not check it, and the law differs by place.
 - **Channels:**
   - Left = my mic. Right = the default sink's monitor: the call plus any other system sound.
   - The channel split separates speakers exactly only in 2-person calls. Group calls get one `remote`
@@ -83,8 +87,9 @@ notes, search or story archive.
   - A recorder crash sends "recording <call> crashed: <ExceptionType>", the type only, never the message
     text (it can carry call content). The audio written so far is kept and the call stays pending.
 - **At start:** print how many calls still have unfinished stages.
-- **Any audio file:** `ascolta process <audio file>` accepts any audio path. A non-stereo file gets
-  speaker `unknown`.
+- **Any audio file:** `ascolta process --consent <audio file>` accepts any audio path. It creates a new call,
+  so it refuses without the flag, like `record`. A non-stereo file gets speaker `unknown`. Processing an
+  existing call folder, and `--pending`, don't ask, so calls made before the flag still process.
 
 #### 2. Transcribe — TRANSCRIBER (faster-whisper)
 

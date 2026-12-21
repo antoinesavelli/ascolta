@@ -34,6 +34,7 @@ OUTPUTS = {
 }
 AUDIO_SUFFIXES = (".opus", ".ogg", ".wav", ".flac", ".mp3", ".m4a", ".webm")
 VRAM_WAIT_S, VRAM_POLL_S = 1800, 30
+CONSENT = "everyone on the call was told about the recording and agreed"
 
 
 class StageError(Exception):
@@ -121,11 +122,13 @@ def person_of(call: Path) -> str:
     return read_run(call).get("person") or call.name.split("_", 2)[-1]
 
 
-def new_call(person: str) -> Path:
+def new_call(person: str, consent: bool = False) -> Path:
     check_person(person)
     call = data_dir() / f"{datetime.now():%Y-%m-%d_%H%M%S}_{person}"
     call.mkdir(mode=0o700)
     update_run(call, person=person)
+    if consent:
+        update_run(call, consent={"statement": CONSENT, "at": now()})
     return call
 
 

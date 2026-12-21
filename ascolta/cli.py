@@ -1,4 +1,4 @@
-"""Command line: `ascolta record <person>`, `ascolta stop`, `ascolta process [...]`, and the internal `stage`.
+"""Command line: `ascolta record --consent <person>`, `ascolta stop`, `ascolta process [...]`, and the internal `stage`.
 
 Depends on: ascolta.calls (orchestration), ascolta.record (capture).
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ascolta.calls import (
     AUDIO_SUFFIXES,
+    CONSENT,
     STAGES,
     StageError,
     all_calls,
@@ -24,11 +25,21 @@ from ascolta.calls import (
 )
 
 
-def import_audio(path: Path, person: str) -> Path:
+def require_consent(given: bool, action: str, usage: str) -> None:
+    """Refuse to start a new call until the user confirms consent."""
+    if not given:
+        raise StageError(
+            f"not {action} without --consent. The flag states that {CONSENT}. "
+            f"If that is true, run: {usage}"
+        )
+
+
+def import_audio(path: Path, person: str, consent: bool) -> Path:
     """Copy any audio file into a new call folder."""
+    require_consent(consent, "importing", "ascolta process --consent <audio file>")
     if path.suffix.lower() not in AUDIO_SUFFIXES:
         raise StageError(f"not an audio file: {path.suffix or 'no extension'}")
-    call = new_call(person)
+    call = new_call(person, consent)
     shutil.copy2(path, call / f"audio{path.suffix.lower()}")
     update_run(call, source=str(path.resolve()))
     return call
@@ -37,9 +48,9 @@ def import_audio(path: Path, person: str) -> Path:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ascolta")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("record", help="record a call until Ctrl+C or `ascolta stop`").add_argument(
-        "person"
-    )
+    rec = sub.add_parser("record", help="record a call until Ctrl+C or `ascolta stop`")
+    rec.add_argument("person")
+    rec.add_argument("--consent", action="store_true", help=f"required: {CONSENT}")
     sub.add_parser("stop", help="stop the running recording")
     proc = sub.add_parser("process", help="run every stale or missing stage")
     proc.add_argument("target", nargs="?", type=Path, help="a call folder or any audio file")
@@ -47,15 +58,19 @@ def main(argv: list[str] | None = None) -> None:
     proc.add_argument(
         "--person", default="unknown", help="who the call was with (for an audio file)"
     )
+    proc.add_argument(
+        "--consent", action="store_true", help=f"required for an audio file: {CONSENT}"
+    )
     stage = sub.add_parser("stage", help="run one stage on a call folder (used by process)")
     stage.add_argument("name", choices=STAGES)
     stage.add_argument("call", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
+            require_consent(args.consent, "recording", "ascolta record --consent <person>")
             from ascolta.record import record
 
-            ok = process(record(args.person))
+            ok = process(record(args.person, consent=args.consent))
         elif args.command == "stop":
             from ascolta.record import stop
 
@@ -78,7 +93,9 @@ def main(argv: list[str] | None = None) -> None:
                     ok = False
         elif args.target is not None:
             target = args.target.resolve()
-            ok = process(target if target.is_dir() else import_audio(target, args.person))
+            ok = process(
+                target if target.is_dir() else import_audio(target, args.person, args.consent)
+            )
         else:
             parser.error("give a call folder or audio file, or --pending")
     except StageError as err:

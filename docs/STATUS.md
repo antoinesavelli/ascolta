@@ -4,8 +4,8 @@ Single owner of dynamic status. Edit in place; nothing else restates it.
 
 **Phase: 0 exit not met; the phase 1 pipeline is built** (2026-10-25). The repo has been brought onto the
 corsu standard (`docs/agents/NEW_REPO.md` in system-library): uv lock, ruff, mypy `--strict`, hooks, CI,
-and a public-ready layout. No remote exists and nothing has been pushed (D-009: creating it is the owner's
-call).
+and a public-ready layout. It is public on GitHub as `antoinesavelli/ascolta` (created 2026-10-26, D-009).
+Since 2026-12-21 a new call, recorded or imported, needs `--consent` (D-016).
 
 **Exit:** phase 2 done (winners pinned in `models.yaml`, older calls re-processed).
 
@@ -92,7 +92,7 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - `test_routing::test_tone_on_the_call_sink_lands_on_the_right_only`
 - The 4 clip tests.
 
-## Description and topics (drafts for the owner's approval)
+## Description and topics (set on GitHub, checked 2026-12-21)
 
 - **GitHub About** (= `pyproject.toml` `description`): see `pyproject.toml`.
 - **Topics:** `speech-to-text`, `faster-whisper`, `ollama`, `local-llm`, `pipewire`, `python`.
