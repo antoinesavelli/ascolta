@@ -2,7 +2,13 @@
 
 Single owner of dynamic status. Edit in place; nothing else restates it.
 
-**Phase: 0 exit not met; the phase 1 pipeline is built** (2026-10-25). The repo has been brought onto the
+**Phase (2026-12-21): the phase 1 pipeline is built and its tests pass, but phase 0 is not signed off.** Open:
+- **For the owner to decide:** the opencode read route that remains ("Still open" below); the right-channel alert,
+  which also fires when nothing is playing (`docs/DESIGN.md`, Capture, Test results); and whether sandboxed
+  agents may reach the GPU and Ollama.
+- **Not measured:** the translator's VRAM at `num_ctx` 4096.
+
+The repo has been brought onto the
 corsu standard (`docs/agents/NEW_REPO.md` in system-library): uv lock, ruff, mypy `--strict`, hooks, CI,
 and a public-ready layout. It is public on GitHub as `antoinesavelli/ascolta` (created 2026-10-26, D-009).
 Since 2026-12-21 a new call, recorded or imported, needs `--consent` (D-016).
@@ -86,7 +92,8 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - Moving `mmss` out of `translate.py`.
 - Type-checking `tests/`.
 
-**Unverified in the sandbox, to run outside it with `ASCOLTA_CLIPS` set:**
+**The 7 tests CI leaves out** (they need the GPU, Ollama or PipeWire) all passed on the workstation on 2026-12-21,
+outside the sandbox with `ASCOLTA_CLIPS` set:
 - `test_language::test_relabelled_french_segment_is_translated`
 - `test_stale_pins::test_wrong_digest_stops_the_ollama_stage`
 - `test_routing::test_tone_on_the_call_sink_lands_on_the_right_only`
