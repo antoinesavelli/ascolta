@@ -104,7 +104,7 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - The "muted or unlinked" alert on the call side waits until the call has made a sound (D-021).
 - Tests added in `tests/test_ground.py`, `test_record_failures.py`, `test_hardening.py`, `test_units.py`,
   `test_consent.py`, `test_pin_check.py` and `test_transcribe_run.py` (the transcribe stage, Whisper faked).
-- **Run on the workstation (2026-12-24, commit b4c5b63):** all 199 tests pass, with the 7 CI leaves out. With the
+- **Run on the workstation (2026-12-24, commit 4c583ed):** all 199 tests pass, with the 7 CI leaves out. With the
   real `pw-record`, virtual sinks and a tone, `ascolta stop` and Ctrl+C end normally; `kill`, a closed
   terminal and a killed `pw-record` keep the audio, exit 1 and leave the call pending; `kill -9` on the
   recorder, 12 s in, lost the last 2 s. Both Ollama digests match the pins, and `gpt-oss:20b-64k` has the
