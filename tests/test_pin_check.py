@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
+import importlib
+import socket
+import threading
 import urllib.error
-import urllib.request
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 from conftest import fake_call, load, segment
@@ -66,7 +70,7 @@ def test_ollama_down_is_a_stage_error(monkeypatch) -> None:
     def refuse(request, timeout):
         raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(ollama.OPENER, "open", refuse)
     with pytest.raises(calls.StageError, match=f"^ollama at {ollama.URL}: ConnectionRefusedError$"):
         ollama.loaded_vram_gb()
 
@@ -75,7 +79,50 @@ def test_an_http_error_names_the_status_not_the_body(monkeypatch) -> None:
     def fail(request, timeout):
         raise urllib.error.HTTPError(request.full_url, 500, SECRET, Message(), None)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    monkeypatch.setattr(ollama.OPENER, "open", fail)
     with pytest.raises(calls.StageError, match=f"^ollama at {ollama.URL}: HTTP 500$") as err:
         ollama.chat("m", [{"role": "user", "content": SECRET}], {}, keep_alive=0)
     assert SECRET not in str(err.value)
+
+
+def test_a_wrong_digest_stops_the_summarizer_before_it_sees_the_call(data, monkeypatch) -> None:
+    call = fake_call(data, [segment(1, SECRET)])
+    monkeypatch.setattr(calls, "wait_for_vram", lambda stage, label: None)
+    name = calls.load_models()["summarizer"]["name"]
+    asked = fake_server(monkeypatch, [{"name": name, "digest": "0" * 64}])
+    with pytest.raises(calls.StageError, match="does not match the pin"):
+        calls.run_stage("summarize", call)
+    assert asked == ["/api/tags"] and not (call / "summary.json").exists()
+
+
+def test_the_transcript_goes_to_this_machine_and_never_to_a_proxy(monkeypatch) -> None:
+    """A real server stands in for the proxy: it must see nothing."""
+    assert urlsplit(ollama.URL).hostname == "localhost"
+    seen: list[str] = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(self.requestline)
+            self.send_error(500)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with socket.socket() as probe:  # a port nothing listens on, so no real Ollama is reached
+        probe.bind(("127.0.0.1", 0))
+        closed = probe.getsockname()[1]
+    try:
+        for name in ("http_proxy", "HTTP_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{server.server_port}")
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        importlib.reload(ollama)  # the opener is built at import
+        monkeypatch.setattr(ollama, "URL", f"http://localhost:{closed}")
+        with pytest.raises(calls.StageError, match="ConnectionRefusedError"):
+            ollama.chat("m", [{"role": "user", "content": SECRET}], {}, keep_alive=0)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == []

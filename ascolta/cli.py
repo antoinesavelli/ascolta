@@ -6,6 +6,7 @@ Depends on: ascolta.calls (orchestration), ascolta.record (capture).
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -16,33 +17,73 @@ from ascolta.calls import (
     STAGES,
     StageError,
     all_calls,
+    audio_file,
+    call_lock,
+    consent_record,
+    is_busy,
     is_done,
     new_call,
     process,
+    read_run,
+    require_consent,
     run_stage,
     safe_trace,
     update_run,
 )
 
 
-def require_consent(given: bool, action: str, usage: str) -> None:
-    """Refuse to start a new call until the user confirms consent."""
-    if not given:
-        raise StageError(
-            f"not {action} without --consent. The flag states that {CONSENT}. "
-            f"If that is true, run: {usage}"
-        )
-
-
-def import_audio(path: Path, person: str, consent: bool) -> Path:
-    """Copy any audio file into a new call folder."""
+def import_audio(path: Path, person: str, consent: bool, mixed: bool = False) -> Path:
+    """Copy any audio file into a new call folder; a copy that fails leaves no folder behind."""
+    if not path.is_file():
+        raise StageError(f"no such file or folder: {path.name}")
     require_consent(consent, "importing", "ascolta process --consent <audio file>")
     if path.suffix.lower() not in AUDIO_SUFFIXES:
         raise StageError(f"not an audio file: {path.suffix or 'no extension'}")
     call = new_call(person, consent)
-    shutil.copy2(path, call / f"audio{path.suffix.lower()}")
-    update_run(call, source=str(path.resolve()))
+    try:
+        update_run(call, source=str(path.resolve()))
+        if mixed:
+            update_run(call, mixed=True)
+        partial = call / ".import.tmp"  # not audio.*: --pending never sees half a file
+        shutil.copy2(path, partial)
+        os.replace(partial, call / f"audio{path.suffix.lower()}")
+    except BaseException:
+        shutil.rmtree(call)  # the folder made above; the original file is untouched
+        raise
     return call
+
+
+def existing_call(call: Path, consent: bool, mixed: bool) -> Path:
+    """Record what the flags say about a call folder that is already there."""
+    audio_file(call)  # a folder that is no call is refused before anything is written to it
+    if consent or mixed:
+        with call_lock(call):  # a recorder or another run may be writing run.json
+            if consent and "consent" not in read_run(call):
+                update_run(call, consent=consent_record())
+            if mixed:
+                update_run(call, mixed=True)
+    return call
+
+
+def process_pending() -> bool:
+    """Every call with unfinished stages; a failure or crash in one stops no other."""
+    ok = True
+    for call in all_calls():
+        try:
+            if is_busy(call):
+                print(
+                    f"ascolta: {call.name}: skipped, it is being recorded or processed",
+                    file=sys.stderr,
+                )
+            elif not all(is_done(call, s) for s in STAGES):
+                ok = process(call) and ok
+        except StageError as err:
+            print(f"ascolta: {err}", file=sys.stderr)
+            ok = False
+        except Exception as err:
+            print(f"ascolta: {call.name}: crashed: {safe_trace(err)}", file=sys.stderr)
+            ok = False
+    return ok
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -61,13 +102,19 @@ def main(argv: list[str] | None = None) -> None:
     proc.add_argument(
         "--consent", action="store_true", help=f"required for an audio file: {CONSENT}"
     )
+    proc.add_argument(
+        "--mixed",
+        action="store_true",
+        help="an ordinary stereo recording: don't take left as me and right as the other person",
+    )
     stage = sub.add_parser("stage", help="run one stage on a call folder (used by process)")
     stage.add_argument("name", choices=STAGES)
     stage.add_argument("call", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "process" and args.pending and (args.target or args.consent or args.mixed):
+        parser.error("--pending takes no target, --consent or --mixed: those are about one call")
     try:
         if args.command == "record":
-            require_consent(args.consent, "recording", "ascolta record --consent <person>")
             from ascolta.record import record
 
             ok = process(record(args.person, consent=args.consent))
@@ -80,21 +127,13 @@ def main(argv: list[str] | None = None) -> None:
             run_stage(args.name, args.call.resolve())
             ok = True
         elif args.pending:
-            ok = True
-            for call in all_calls():  # every call runs: a failure or crash stops no other
-                try:
-                    if not all(is_done(call, s) for s in STAGES):
-                        ok = process(call) and ok
-                except StageError as err:
-                    print(f"ascolta: {err}", file=sys.stderr)
-                    ok = False
-                except Exception as err:
-                    print(f"ascolta: {call.name}: crashed: {safe_trace(err)}", file=sys.stderr)
-                    ok = False
+            ok = process_pending()
         elif args.target is not None:
             target = args.target.resolve()
             ok = process(
-                target if target.is_dir() else import_audio(target, args.person, args.consent)
+                existing_call(target, args.consent, args.mixed)
+                if target.is_dir()
+                else import_audio(target, args.person, args.consent, args.mixed)
             )
         else:
             parser.error("give a call folder or audio file, or --pending")

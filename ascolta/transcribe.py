@@ -12,7 +12,15 @@ from typing import Any, Literal
 import av
 import numpy as np
 
-from ascolta.calls import audio_file, load_models, load_profile, person_of, write_json
+from ascolta.calls import (
+    audio_file,
+    load_models,
+    load_profile,
+    notify,
+    person_of,
+    read_run,
+    write_json,
+)
 
 SR = 16000
 LANGS = ("en", "fr", "es")
@@ -22,13 +30,13 @@ OTHER_LANGUAGE, MIXED, LOW_LANGUAGE = 0.5, 0.3, 0.7
 NO_SPEECH, LOW_LOGPROB = 0.6, -1.0
 
 
-def speakers(path: Path) -> list[tuple[str, np.ndarray]]:
-    """Stereo calls: left = me, right = remote. Anything else is one `unknown` track."""
+def speakers(path: Path, mixed: bool = False) -> list[tuple[str, np.ndarray]]:
+    """Stereo calls: left = me, right = remote. A `mixed` one, or anything else, is one `unknown` track."""
     from faster_whisper import decode_audio
 
     with av.open(str(path)) as container:
         channels = container.streams.audio[0].channels
-    if channels == 2:
+    if channels == 2 and not mixed:
         left, right = decode_audio(str(path), sampling_rate=SR, split_stereo=True)
         return [("me", left), ("remote", right)]
     return [("unknown", decode_audio(str(path), sampling_rate=SR))]
@@ -111,7 +119,14 @@ def run(call: Path) -> dict[str, Any]:
     )
     hotwords = " ".join(profile["hotwords"]) or None
     segments, duration = [], 0.0
-    for speaker, audio in speakers(audio_file(call)):
+    record = read_run(call)
+    tracks = speakers(audio_file(call), mixed=bool(record.get("mixed")))
+    if "source" in record and len(tracks) == 2:
+        notify(
+            f"{call.name}: imported stereo, so left is taken as me and right as the other person; "
+            "for an ordinary stereo recording run: ascolta process --mixed <call folder>"
+        )
+    for speaker, audio in tracks:
         duration = max(duration, len(audio) / SR)
         for start, end in chunks(audio):
             piece, offset = audio[start:end], start / SR

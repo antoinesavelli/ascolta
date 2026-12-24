@@ -50,6 +50,11 @@ def same_text(a: str, b: str) -> bool:
     return SequenceMatcher(None, a.casefold().strip(), b.casefold().strip()).ratio() >= 0.8
 
 
+def one_line(text: str) -> str:
+    """Model text on one line, so it can't add a line of its own to transcript.md or summary.md."""
+    return " ".join(text.split())
+
+
 def words(text: str) -> list[str]:
     return re.findall(r"[\w']+", text.casefold())
 
@@ -87,12 +92,13 @@ def mmss(seconds: float) -> str:
 
 
 def render(call: Path, segments: list[dict[str, Any]]) -> str:
-    out = [
-        f"# {call.name}",
-        "",
-        f"Left channel = me; right channel = remote ({person_of(call)}).",
-        "",
-    ]
+    one_track = any(s["speaker"] == "unknown" for s in segments)
+    who = (
+        "One track: the speakers are not told apart."
+        if one_track
+        else f"Left channel = me; right channel = remote ({person_of(call)})."
+    )
+    out = [f"# {call.name}", "", who, ""]
     for s in segments:
         marks = "".join(f" ⚠ {f}" for f in s["flags"])
         out.append(f"[{mmss(s['start'])}] {s['speaker']} ({s['lang']}): {s['text']}{marks}")
@@ -110,9 +116,8 @@ def translate_all(
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": prompt(segments, i)},
         ]
-        english = ollama.chat(name, messages, options, keep_alive="5m")["message"][
-            "content"
-        ].strip()
+        reply = ollama.chat(name, messages, options, keep_alive="5m")
+        english = one_line(reply["message"]["content"])
         s = segments[i]
         context = [segments[j]["text"] for j in window(segments, i) if j != i]
         if acceptable(s["text"], english, context):

@@ -13,7 +13,7 @@ FRENCH_AS_EN = "Je suis très content de vous voir et merci pour tout"
 
 
 def call_with(segments: list[dict]) -> Path:
-    call = new_call("tester")
+    call = new_call("tester", consent=True)
     write_json(call / "segments.json", {"duration_s": 20, "segments": segments})
     return call
 

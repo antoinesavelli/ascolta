@@ -3,7 +3,7 @@
 The shared code and test conventions (`AGENT_DOCTRINE.md` in the private system-library, *Code conventions*
 and *Testing*), plus what ascolta adds.
 
-- **One process per stage.** A stage is `ascolta <stage> <call-dir>`, run in sequence by `ascolta process`;
+- **One process per stage.** A stage is `ascolta stage <name> <call-dir>`, run in sequence by `ascolta process`;
   a process exit frees all its GPU memory. Heavy libraries (faster-whisper, ctranslate2) are imported inside
   the function that needs them, so `ascolta --help` and the cheap stages stay light.
 - **Model names appear only in `models.yaml`.** Code reads them through `ascolta.calls.load_models()`.

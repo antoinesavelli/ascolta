@@ -245,8 +245,23 @@ def test_quiet_but_not_zero_alerts_after_three_minutes(notes: list[str]) -> None
 def test_sound_on_one_channel_does_not_reset_the_other(notes: list[str]) -> None:
     watch = record.LevelWatch()
     for i in range(60):
-        watch.feed(tenth(1000 if i % 2 else 0, 0))
+        watch.feed(tenth(0, 1000 if i % 2 else 0))
+    assert notes == ["mic (left) is muted or unlinked (5 s of digital silence)"]
+
+
+def test_a_call_that_has_not_made_a_sound_yet_is_not_called_unlinked(notes: list[str]) -> None:
+    watch, loud = record.LevelWatch(), 1000
+    feed(watch, 60, loud, 0)  # before the other person joins
+    assert notes == []
+    feed(watch, 1, loud, loud)
+    feed(watch, 6, loud, 0)
     assert notes == ["call (right) is muted or unlinked (5 s of digital silence)"]
+
+
+def test_a_call_that_never_makes_a_sound_is_flagged_after_three_minutes(notes: list[str]) -> None:
+    watch = record.LevelWatch()
+    feed(watch, record.QUIET_S + 1, 1000, 0)
+    assert notes == ["call (right) has been silent for 3 minutes"]
 
 
 # record.live_recording
@@ -271,6 +286,14 @@ def test_a_running_pw_record_is_the_live_recording(fake_pw_record: subprocess.Po
     record.pid_file().write_text(f"{pid} {record._start_time(pid)}\n")
     assert record.live_recording() == pid
     assert record.pid_file().exists()
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads Linux /proc")
+def test_a_stop_mark_leaves_the_recording_live(fake_pw_record: subprocess.Popen) -> None:
+    """Between `ascolta stop` and pw-record's exit the PID file carries the mark; it is not stale."""
+    pid = fake_pw_record.pid
+    record.pid_file().write_text(f"{pid} {record._start_time(pid)}\n{record.STOP_MARK}\n")
+    assert record.live_recording() == pid
 
 
 def test_a_reused_pid_is_stale(

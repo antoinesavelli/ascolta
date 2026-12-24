@@ -102,7 +102,7 @@ def test_a_failed_vram_check_is_recorded(data, monkeypatch) -> None:
 
 
 def two_calls(monkeypatch, first_raises: BaseException) -> list:
-    first, second = new_call("first"), new_call("second")
+    first, second = new_call("first", consent=True), new_call("second", consent=True)
     for call in (first, second):
         (call / "audio.opus").write_bytes(b"")
     processed: list = []
@@ -223,7 +223,7 @@ def test_a_bad_person_name_is_rejected_without_echoing_it(data, name) -> None:
 @pytest.mark.parametrize("name", ["tester", "Marie Dupont", "o'brien", "Zoë"])
 def test_ordinary_person_names_are_accepted(data, name) -> None:
     assert calls.load_profile(name)[0]["name"] == name
-    assert calls.person_of(calls.new_call(name)) == name
+    assert calls.person_of(calls.new_call(name, consent=True)) == name
 
 
 # summarize: the regeneration notice, keep_alive and the schema in the length estimate

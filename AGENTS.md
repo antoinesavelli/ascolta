@@ -108,10 +108,12 @@ Each names the test that pins it.
 | The hooks are live (`core.hooksPath` is `.githooks`) | `tests/test_privacy_git.py::test_hooks_path_is_set` |
 | `ASCOLTA_DATA` is required: no default path, fail loud naming the variable | `tests/test_privacy_git.py::test_unset_ascolta_data_fails_loud`, `::test_data_folder_follows_ascolta_data` |
 | Logs, stdout, stderr and notifications carry no transcript text, on failure paths too | `tests/test_end_to_end.py::test_logs_carry_no_transcript_text`, `tests/test_failure_paths.py::test_rejected_translation_is_marked_and_not_logged`, `::test_crash_message_with_call_content_is_not_logged` |
-| Every cited quote is checked in code; failures stay visible, nothing is dropped | `tests/test_ground.py`, `tests/test_failure_paths.py::test_bad_timestamp_is_marked_and_the_rest_stands` |
+| Every cited quote is checked in code, word for word; a near match shows the transcript's words; failures stay visible, nothing is dropped | `tests/test_ground.py`, `tests/test_failure_paths.py::test_bad_timestamp_is_marked_and_the_rest_stands` |
 | A changed input makes the downstream stage stale; a wrong model pin stops the stage | `tests/test_stale_pins.py` |
-| A new call, recorded or imported, needs `--consent`: without it nothing is captured or created; with it `run.json` holds the statement and time. Existing call folders process without it | `tests/test_consent.py` |
-| Channel split: speech left, noise right gives only `me` segments | `tests/test_stereo.py` |
+| A new call, recorded or imported, needs `--consent`: without it nothing is captured or created; with it `run.json` holds the statement and time. Existing call folders process without it, and say so | `tests/test_consent.py` |
+| Call content goes to Ollama on this machine only, past any proxy; Whisper is never downloaded | `tests/test_pin_check.py::test_the_transcript_goes_to_this_machine_and_never_to_a_proxy`, `tests/test_transcribe_run.py::test_the_model_is_pinned_and_never_downloaded` |
+| Audio is on disk while recording; a kill, a closed terminal or `pw-record` ending by itself leaves a closed file and a pending call, and only a stop that was asked for is processed | `tests/test_record_failures.py::test_the_audio_is_on_disk_while_the_recording_runs`, `::test_a_stop_signal_ends_the_recording_cleanly`, `::test_pw_record_ending_by_itself_is_not_a_normal_stop` |
+| Channel split: left is `me`, right is `remote`; speech left, noise right gives only `me` segments | `tests/test_transcribe_run.py`, `tests/test_stereo.py` |
 | Language handling: en/fr/es chunks, relabelling, other languages flagged | `tests/test_language.py` |
 | A chunk never bridges a silence over 1 s or exceeds 10 s | `tests/test_chunks.py` |
 

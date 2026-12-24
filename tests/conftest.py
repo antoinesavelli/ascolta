@@ -80,7 +80,7 @@ def fake_call(data: Path, segments: list[dict], duration: float = 120.0) -> Path
     """A call folder holding a transcript.json, for stages that don't need audio."""
     from ascolta.calls import new_call, write_json
 
-    call = new_call("tester")
+    call = new_call("tester", consent=True)
     write_json(call / "transcript.json", {"duration_s": duration, "segments": segments})
     return call
 
