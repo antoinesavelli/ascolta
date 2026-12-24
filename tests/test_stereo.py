@@ -15,7 +15,7 @@ def test_noise_channel_produces_no_remote_lines(tmp_path) -> None:
         "stereo_diarization.wav"
     )  # decode_audio downmixes; both speakers end up on the left
     noise = np.random.default_rng(0).standard_normal(len(speech)).astype(np.float32) * 0.01
-    call = new_call("tester")
+    call = new_call("tester", consent=True)
     write_stereo(call / "audio.wav", speech, noise)
     result = cli("stage", "transcribe", str(call))
     assert result.returncode == 0, result.stderr

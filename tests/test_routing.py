@@ -63,7 +63,7 @@ def sinks() -> Iterator[None]:
 def test_tone_on_the_call_sink_lands_on_the_right_only(sinks, data) -> None:
     code = (
         f"from ascolta.record import record; print(record('tester', mic='{QUIET_SINK}:monitor_FL', "
-        f"sink='{CALL_SINK}'))"
+        f"sink='{CALL_SINK}', consent=True))"
     )
     recorder = subprocess.Popen(
         [sys.executable, "-c", code],

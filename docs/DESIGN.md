@@ -16,12 +16,15 @@ notes, search or story archive.
 
 ### Pipeline
 
-- **One process per stage:** each stage is its own process (`ascolta <stage> <call-dir>`), run in sequence
+- **One process per stage:** each stage is its own process (`ascolta stage <name> <call-dir>`), run in sequence
   by `ascolta process`. A process exit frees all its GPU memory, whereas `unload_model()` alone leaves
   0.4 GB behind (tested). It also makes re-running a single stage work by design.
 - **Per-call lock:** every stage holds `flock` on `<call>/.lock`, so the run after a recording and
   `--pending` can't process the same call at once. Under the lock `run_stage` checks again whether the
   stage is done with the same input hash and skips it if so, so two concurrent runs don't redo a stage.
+  The recorder holds the same lock while it records, and `--pending` skips a call whose lock is held.
+- **Python's safe path:** `process` starts each stage with `python -P`, so a file named like a library
+  (`yaml.py`) in the folder the command is run from is never loaded.
 - **Model names** appear only in `models.yaml` (see Models).
 
 #### 1. Capture — `ascolta record <person>`
@@ -29,7 +32,8 @@ notes, search or story archive.
 - **Consent (D-016):** `ascolta record` refuses to start without `--consent`, which states that everyone on the
   call was told about the recording and agreed. It refuses before any audio is captured or any folder is
   created. `run.json` keeps the statement and the time under `consent`. This records that the user confirmed
-  consent; it does not check it, and the law differs by place.
+  consent; it does not check it, and the law differs by place. The check is in `record()` and in
+  `calls.new_call`, which every new call goes through, so Python code can't start one without it either.
 - **Channels:**
   - Left = my mic. Right = the default sink's monitor: the call plus any other system sound.
   - The channel split separates speakers exactly only in 2-person calls. Group calls get one `remote`
@@ -41,8 +45,11 @@ notes, search or story archive.
      Call audio is mono. Linking both monitor channels to one port adds them together (up to +6 dB) and
      can clip.
   3. The recorder reads the PCM from stdout and encodes it with PyAV as 64 kbps Opus into `audio.opus`:
-     26 MB/hour (tested), no ffmpeg needed.
-  4. `run.json` records the source, sink and `pw-record` node names (`capture`: `mic`, `sink`, `node`).
+     26 MB/hour (tested), no ffmpeg needed. Each Ogg page goes to disk as it is made, about one a second
+     (the container option `flush_packets`); without it the file grew in 256 KiB steps, about 36 s of a
+     call each (D-018).
+  4. `run.json` records the source, sink and `pw-record` node names (`capture`: `mic`, `sink`, `node`),
+     and `pw_record_exit` (its exit status) only when `pw-record` ended without being asked to.
 - **Plan B (decided 2026-10-24):** if the `pw-link` routing fails in phase 0, record two mono files
   instead, `mic.opus` and `remote.opus`, each from its own `pw-record`, with each start time in `run.json`.
 - **Test results:** only the linked ports carried audio. A 440 Hz tone played into the headphones read
@@ -59,7 +66,9 @@ notes, search or story archive.
     processing ran to exit 0.
   - **Design finding:** "call (right) is muted or unlinked" fired at the start of every recording, because
     an idle sink delivers exact zeros. The 5 s zero check can't tell "nothing playing" from "unlinked", so it
-    will fire at the start of calls and in silent stretches.
+    will fire at the start of calls and in silent stretches. Since 2026-12-24 the call side gets this alert
+      only once it has carried sound (D-021), which ends the one at the start; one in a silent stretch
+      later in the call is still possible.
 - **Follow the default sink:** every 10 s, compare `pactl get-default-sink` with the linked sink. If it
   changed, link the new monitor first, then remove the old link, and log the switch in `run.json`. If the
   switch fails (an error, a timeout or a missing binary), the old link stays, recording continues, and the
@@ -70,26 +79,48 @@ notes, search or story archive.
   `StageError` naming the command, except during a sink switch, where the rule above applies.
 - **Fail loud with a desktop notification (`notify-send`):** best effort. Every notice also goes to stderr,
   and a missing `notify-send` costs only the desktop notice; the run goes on.
-  - A channel delivers exact zeros for 5 s (muted or unlinked).
+  - A channel delivers exact zeros for 5 s (muted or unlinked); on the call side, only once it has carried
+    sound.
   - Or a channel's peak stays below −60 dBFS for 3 minutes.
   - At start, warn unless the default sink's `device.icon_name` is `audio-headphones` (true for this
     headphone sink, checked); speakers bleed the remote voice into the mic.
   - At start, warn if other apps are playing to the default sink (e.g. a browser tab): the right channel
     records everything the sink plays.
-- **PID file:** `transcripts/.recording.pid` holds `pw-record`'s PID and start time.
+- **PID file:** `.recording.pid` in the data folder holds `pw-record`'s PID and start time.
   - `ascolta stop` sends SIGINT only if `/proc/<pid>/cmdline` is `pw-record` and the start time matches.
+    It first appends `stop` to the PID file, which tells the recorder the stop was asked for.
   - `ascolta record` refuses to start while a live PID file exists, and removes a stale one with a notice.
     An unreadable or malformed file (a truncated write, say) counts as stale.
 - **Stopping:**
-  - Ctrl+C stops `pw-record`. The recorder ignores SIGINT, reads to the end of its input, closes the file,
-    then starts processing.
-  - A file cut off by a crash still decodes up to about its last second (tested).
+  - Ctrl+C and `ascolta stop` stop `pw-record`. The recorder passes a Ctrl+C on to it, reads to the end of
+    its input, closes the file, then starts processing.
+  - A plain `kill` (SIGTERM) or a closed terminal (SIGHUP) ends the recording the same way: the file is
+    closed and `run.json` gets the end time. The call is not processed then: the notice "recording <call>
+    ended by SIGTERM; the audio is kept and the call stays pending (ascolta process --pending)" is sent and
+    the command exits 1 (D-018). A second stop signal kills a `pw-record` that hangs; the file is still closed.
+  - `pw-record` ending without being asked to (PipeWire restarting, a crash) is a failure, not a stop. The
+    notice "recording <call>: pw-record ended by itself (exit status <n>); the audio is kept and the call
+    stays pending (ascolta process --pending)" is sent, `run.json` gets `capture.pw_record_exit`, and the
+    command exits 1 without processing. The exit status cannot tell the two apart (`pw-record` returns 1
+    after a SIGINT too, read in its source, `pw-cat.c`), so the recorder goes by whether a stop was asked
+    for: a signal it received, or the mark `ascolta stop` leaves in the PID file.
+  - A recorder killed outright (SIGKILL, a power cut) leaves a file that decodes up to about its last
+    2 s. Measured 2026-12-24 with the pinned PyAV: 1.1 to 1.4 s lost on a Mac, 2 s on the workstation with
+    the real `pw-record`. Before `flush_packets` the same kill lost up to a whole 256 KiB
+    step, and a call shorter than one step entirely.
   - A recorder crash sends "recording <call> crashed: <ExceptionType>", the type only, never the message
     text (it can carry call content). The audio written so far is kept and the call stays pending.
-- **At start:** print how many calls still have unfinished stages.
+- **At start:** print how many calls still have unfinished stages, by the status in `run.json` alone. Finding
+  the stages whose inputs changed means reading every past recording; `--pending` does that.
+- **A failed start:** when `pw-record` can't be started, the new call folder is removed again.
 - **Any audio file:** `ascolta process --consent <audio file>` accepts any audio path. It creates a new call,
   so it refuses without the flag, like `record`. A non-stereo file gets speaker `unknown`. Processing an
-  existing call folder, and `--pending`, don't ask, so calls made before the flag still process.
+  existing call folder, and `--pending`, don't ask, so calls made before the flag still process; `process`
+  says on stderr when `run.json` has no statement, and `ascolta process --consent <call-dir>` adds it
+  (D-019). The file is copied under a temporary name and then renamed; a copy that fails removes the folder.
+- **`--mixed` (D-020):** an imported stereo file is read like a recorded call, left = me and right = remote,
+  and the transcribe stage says so. `--mixed` marks it as an ordinary stereo recording: one `unknown` track.
+  On an existing call folder it makes the transcribe stage, and those after it, stale.
 
 #### 2. Transcribe — TRANSCRIBER (faster-whisper)
 
@@ -182,23 +213,33 @@ notes, search or story archive.
 
 #### 5. Grounding check — code, not a model
 
-- **Normalize:** lower-case (casefold), strip punctuation, collapse whitespace.
-- **Pass rule:**
+- **What is compared (`ground.tokens`):** words split on whitespace, lower-cased (casefold), with the
+  sentence punctuation and quote marks at each word's edges removed. Nothing else is removed, so the
+  clean-up cannot hide a change of meaning: the inside of a word stays (`can't`, `1.5`, `3/4`), and so
+  does a sign, `%` or currency symbol on a number (`-5`, `5%` and `$5` are not `5`). Curly and straight
+  apostrophes count as one, as do the minus signs; an em dash separates words.
+- **Pass rule (D-017):**
   - A quote must have at least 6 words; a shorter one gets "⚠ quote too short".
   - Join, in time order, the `text` of every segment within ±30 s of `ts`, and their `en` lines the same
     way.
-  - A citation passes when some window of the quote's length, in either string, has a `difflib` ratio
-    ≥ 0.9.
-  - A window lets a quote from inside a long segment, or spanning two segments, match. Tested: the
-    whole-segment ratio was 0.54 for a correct quote; the best window was 1.0.
+  - A citation passes only when some window of the quote's length, in either string, holds the same
+    words. Until 2026-12-24 a `difflib` ratio ≥ 0.9 passed, which let "will now renew" pass for "will not
+    renew" and 18000 for 15000.
+  - A window lets a quote from inside a long segment, or spanning two segments, match.
+  - **Near match:** no window has the same words, but one has a `difflib` ratio ≥ 0.9 (`NEAR_RATIO`).
 - **What `summary.md` shows:**
   - A pass on `text`: "quote found". A pass only on `en`: "found in translation", since that rests on
     machine translation. Never "verified": the check proves the quote exists, not that it supports the
     item, so every item shows its quote and the reader judges support.
+  - A near match: `⚠ near match; the transcript says: "<the words as written there>"`, or "the translation
+    says" when it is the `en` line, so the reader sees what was said beside what the summary quoted.
   - A failed citation: "⚠ quote not found".
   - A bullet or action item with no citation: "⚠ uncited".
   - A citation that lands on a ⚠ segment: the segment's ⚠.
 - **Nothing is dropped:** failures stay visible.
+- **One line each:** line breaks in the model's `text`, `quote` and `ts` become spaces, and so do those in a
+  translation, so text steered by what someone said on the call can't add a line that looks like a checked
+  item or another speaker's words.
 
 ### Files, resuming and failures
 
@@ -213,6 +254,9 @@ no default path in code, and the pipeline stops with an error naming the variabl
 `~/.local/bin/ascolta` wrapper. Tests and the bake-off always use a temporary folder: the repo's sandbox
 blocks the real one, and test data must never mix with real calls. Public test clips live outside the repo,
 in the folder `ASCOLTA_CLIPS` names (a folder outside the repo here).
+
+**Retention:** nothing is deleted or expires: audio, transcripts, summaries and `prev/` stay until the owner
+deletes the call folder. The data folder is set to mode 700 on every run, with a line on stderr when it was not.
 
 **Profiles:** `transcripts/people/<name>.yaml` holds:
 - `name`.
@@ -252,6 +296,8 @@ the inputs (including the profile), status, start/end times, error.
     and stays pending, and `ascolta process --pending` picks it up later.
   - Ollama here keeps one model loaded (`OLLAMA_MAX_LOADED_MODELS=1`) and swapped one model for the other
     on its own, entirely on the GPU (tested).
+- **Ollama is reached directly:** proxy settings (`http_proxy`) are ignored, or the transcript would go to the
+  proxy.
 - **Ollama errors:** a transport failure becomes `StageError("ollama at <URL>: HTTP <code>")` or
   `StageError("ollama at <URL>: <cause type>")`, never the response body.
 - **Notifications:** sent on success and on failure. They carry counts only (e.g. "alex: 7 action items,
@@ -447,6 +493,8 @@ naming the variable; set, a clip that is missing fails.
 1. **Grounding:**
    - An exact quote passes, including one from inside a long segment and one spanning two segments.
    - A paraphrase fails; the right quote at the wrong time fails.
+   - A quote with a word, a number or a sign changed is a near match that shows the transcript's words;
+     letter case and edge punctuation alone don't stop a quote being found.
    - An uncited bullet is flagged, and a quote under 6 words is flagged.
    - A match only on `en` shows "found in translation".
 2. **Synthetic stereo** (speech left, noise right): only `me` segments come out, no `remote` lines.
@@ -470,10 +518,21 @@ naming the variable; set, a clip that is missing fails.
    - A wrong digest in `models.yaml` stops the Ollama stage.
 8. **Failure paths:** a forced bad `ts` and a rejected translation. The run marks both ⚠, and its logs and
    stderr contain no transcript text.
+9. **How a recording ends** (`tests/test_record_failures.py`; stand-ins for PipeWire's tools, synthetic
+   audio):
+   - The audio is on disk while the recording runs.
+   - The real recorder process ends cleanly on SIGINT, SIGTERM and SIGHUP; only SIGINT goes on to process.
+   - The mic is linked to the left input and the call to the right.
+   - `--pending` skips a call that is being recorded; a `pw-record` that can't start leaves no folder; no
+     past recording is read at the start.
+   - `pw-record` ending by itself notifies, is noted in `run.json`, keeps the audio and is not processed;
+     a stop through `ascolta stop` is a normal stop.
+10. **Transcribe without a GPU** (`tests/test_transcribe_run.py`, Whisper faked): left is `me` and right is
+    `remote`, a `--mixed` call is one track, the model is pinned and never downloaded.
 
 ## 3. Module split
 
-One module per stage, one process per stage (`ascolta <stage> <call-dir>`); every model name lives in
+One module per stage, one process per stage (`ascolta stage <name> <call-dir>`); every model name lives in
 `models.yaml`.
 
 | Module | Owns |

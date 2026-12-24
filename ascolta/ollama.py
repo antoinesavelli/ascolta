@@ -13,6 +13,8 @@ from typing import Any
 from ascolta.calls import StageError
 
 URL = "http://localhost:11434"
+# No proxies: with http_proxy set, urllib would send the transcript to the proxy, not to this machine.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _call(
@@ -23,7 +25,7 @@ def _call(
         URL + path, data=data, headers={"Content-Type": "application/json"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with OPENER.open(request, timeout=timeout) as response:
             result: dict[str, Any] = json.load(response)
             return result
     except urllib.error.HTTPError as err:  # the status only: the body can echo the prompt

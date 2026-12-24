@@ -3,9 +3,8 @@
 Single owner of dynamic status. Edit in place; nothing else restates it.
 
 **Phase (2026-12-21): the phase 1 pipeline is built and its tests pass, but phase 0 is not signed off.** Open:
-- **For the owner to decide:** the opencode read route that remains ("Still open" below); the right-channel alert,
-  which also fires when nothing is playing (`docs/DESIGN.md`, Capture, Test results); and whether sandboxed
-  agents may reach the GPU and Ollama.
+- **For the owner to decide:** the opencode read route that remains ("Still open" below), and whether
+  sandboxed agents may reach the GPU and Ollama. (The right-channel alert is settled: D-021.)
 - **Not measured:** the translator's VRAM at `num_ctx` 4096.
 
 The repo has been brought onto the
@@ -26,7 +25,7 @@ user-level Claude and opencode denies, the `AGENTS_CONSUMERS` entry and the thre
 the capture self-test passes, with one design finding (Capture, Test results); the agent-access proof
 found open routes (Privacy, "Found in phase 0"); on 2026-10-25 you closed the terminal-panel route and
 opencode's default agent. **Phase 0 exit not met.** Open, all yours to decide: the one agent-access route that
-remains (below), the right-channel silence alert, and whether sandboxed agents should reach
+remains (below), the right-channel silence alert (settled 2026-12-24, D-021), and whether sandboxed agents should reach
 the GPU and Ollama (they can't today). Still unchecked: the translator's VRAM at `num_ctx` 4096.
 
 ## Open items (carried over from PLAN.md, 2026-10-25)
@@ -84,6 +83,36 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
     printing only `safe_trace` (`5ea00ef`).
   - A failed removal of the old link after an output switch notifies (a non-zero `pw-link -d` too), and
     `capture` records the `pw-record` node name (`e437891` and the docs commit).
+
+## Hardening, round 3 (2026-12-24, from an audit of the public repo)
+
+- Quote check: "quote found" needs the same words; a close quote gets "⚠ near match" with the transcript's
+  words; the clean-up keeps signs, `%`, currency symbols and what is inside a word (D-017).
+- Recorder: audio reaches the disk about once a second; a plain `kill` or a closed terminal closes the file
+  and leaves the call pending; `pw-record` ending by itself notifies, is noted in `run.json`
+  (`capture.pw_record_exit`) and is not processed; `notify` still sends the desktop notice when the terminal
+  is gone (D-018).
+- Consent: checked in `record()` and `calls.new_call`; a call without a statement is said to have none, and
+  `process --consent <call-dir>` adds it (D-019). `process --mixed` for an ordinary stereo recording (D-020).
+- Privacy and security: Ollama is reached without proxies; stages start with `python -P`; model text stays on
+  one line in `summary.md` and `transcript.md`; a change to the data folder's permissions is said.
+- `--pending` skips a call that is being recorded or processed; a failed import or a `pw-record` that can't
+  start leaves no folder; `record` no longer reads every past recording before it starts.
+- A built wheel carries `models.yaml`. The README lists what ascolta needs and `models.yaml` how to get the
+  models. CI pins its actions by commit, reads the repo only, and runs on Python 3.12.
+- The pre-commit hook also runs under macOS's bash 3.2; it refuses the same files.
+- The "muted or unlinked" alert on the call side waits until the call has made a sound (D-021).
+- Tests added in `tests/test_ground.py`, `test_record_failures.py`, `test_hardening.py`, `test_units.py`,
+  `test_consent.py`, `test_pin_check.py` and `test_transcribe_run.py` (the transcribe stage, Whisper faked).
+- **Run on the workstation (2026-12-24, commit 4c583ed):** all 199 tests pass, with the 7 CI leaves out. With the
+  real `pw-record`, virtual sinks and a tone, `ascolta stop` and Ctrl+C end normally; `kill`, a closed
+  terminal and a killed `pw-record` keep the audio, exit 1 and leave the call pending; `kill -9` on the
+  recorder, 12 s in, lost the last 2 s. Both Ollama digests match the pins, and `gpt-oss:20b-64k` has the
+  model, template and parameters that the recipe in `models.yaml` gives.
+- **Still unchecked:** a real call with the real mic and output; and how often the summarizer's quotes on real
+  calls come out as near matches (both quotes on the public clip were exact).
+- **For the owner to decide:** summaries made before 2026-12-24 keep the labels of the old, looser quote
+  check; nothing re-checks them.
 
 **Parked for the owner:**
 - The Italian FLEURS clip test (design test 5): it needs a clip the owner picks.

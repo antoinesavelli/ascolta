@@ -53,8 +53,20 @@ def data_dir() -> Path:
         )
     path = Path(value)
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(path, 0o700)
+    mode = path.stat().st_mode & 0o777
+    if mode != 0o700:
+        os.chmod(path, 0o700)
+        print(f"ascolta: the ASCOLTA_DATA folder is now owner-only (was {mode:o})", file=sys.stderr)
     return path
+
+
+def require_consent(given: bool, action: str, usage: str) -> None:
+    """Refuse to start a new call until the user confirms consent."""
+    if not given:
+        raise StageError(
+            f"not {action} without --consent. The flag states that {CONSENT}. "
+            f"If that is true, run: {usage}"
+        )
 
 
 def now() -> str:
@@ -62,7 +74,10 @@ def now() -> str:
 
 
 def load_models() -> dict[str, dict[str, Any]]:
-    models: dict[str, dict[str, Any]] = yaml.safe_load((REPO / "models.yaml").read_text())
+    # a built wheel carries it beside the code; a checkout has it at the top of the repo
+    packaged = Path(__file__).with_name("models.yaml")
+    path = packaged if packaged.is_file() else REPO / "models.yaml"
+    models: dict[str, dict[str, Any]] = yaml.safe_load(path.read_text())
     return models
 
 
@@ -122,13 +137,17 @@ def person_of(call: Path) -> str:
     return read_run(call).get("person") or call.name.split("_", 2)[-1]
 
 
+def consent_record() -> dict[str, str]:
+    return {"statement": CONSENT, "at": now()}
+
+
 def new_call(person: str, consent: bool = False) -> Path:
+    """A new call folder holding the consent statement; every way to start a call goes through here."""
     check_person(person)
+    require_consent(consent, "starting a call", "ascolta record or ascolta process with --consent")
     call = data_dir() / f"{datetime.now():%Y-%m-%d_%H%M%S}_{person}"
     call.mkdir(mode=0o700)
-    update_run(call, person=person)
-    if consent:
-        update_run(call, consent={"statement": CONSENT, "at": now()})
+    update_run(call, person=person, consent=consent_record())
     return call
 
 
@@ -159,6 +178,8 @@ def inputs_hash(call: Path, stage: str) -> str:
         h.update(path.name.encode() + hashlib.sha256(path.read_bytes()).digest())
     if stage in ("transcribe", "summarize"):
         h.update(b"profile" + hashlib.sha256(load_profile(person_of(call))[1]).digest())
+    if stage == "transcribe" and read_run(call).get("mixed"):
+        h.update(b"mixed")
     if stage in MODEL_OF:
         h.update(json.dumps(load_models()[MODEL_OF[stage]], sort_keys=True).encode())
     return h.hexdigest()
@@ -192,13 +213,22 @@ def call_lock(call: Path) -> Iterator[None]:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise StageError(f"{call.name}: busy, another run holds its lock") from None
+            raise StageError(f"{call.name}: busy, it is being recorded or processed") from None
         yield
+
+
+def is_busy(call: Path) -> bool:
+    try:
+        with call_lock(call):
+            return False
+    except StageError:
+        return True
 
 
 def notify(message: str) -> None:
     """Desktop notification plus a stderr line. Callers pass counts and names only, never call content."""
-    print(f"ascolta: {message}", file=sys.stderr)
+    with suppress(OSError):  # stderr on a closed terminal must not cost the desktop notice
+        print(f"ascolta: {message}", file=sys.stderr)
     if os.environ.get("ASCOLTA_NOTIFY", "1") != "0":
         # best effort: without a working notify-send the stderr line still stands
         with suppress(OSError, subprocess.TimeoutExpired):
@@ -292,11 +322,19 @@ def safe_trace(err: BaseException) -> str:
 def process(call: Path) -> bool:
     """Run every stale or missing stage in order, each in its own process; notify the outcome."""
     label = f"{person_of(call)} {call.name[:15]}"
+    if "consent" not in read_run(call):
+        print(
+            f"ascolta: {label}: no consent statement in run.json; if {CONSENT}, "
+            "add it with: ascolta process --consent <call folder>",
+            file=sys.stderr,
+        )
     for stage in STAGES:
         if is_done(call, stage):
             continue
         result = subprocess.run(
-            [sys.executable, "-m", "ascolta", "stage", stage, str(call)], check=False
+            # -P: without it a yaml.py in the folder the command is run from would be loaded and run
+            [sys.executable, "-P", "-m", "ascolta", "stage", stage, str(call)],
+            check=False,
         )
         if result.returncode != 0:
             notify(f"{label}: {stage} failed; it stays pending (ascolta process --pending)")

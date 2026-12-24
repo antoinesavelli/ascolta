@@ -27,7 +27,7 @@ def test_english_stays_english() -> None:
 def test_english_then_german_flags_the_other_language(data) -> None:
     from ascolta.calls import new_call
 
-    call = new_call("tester")
+    call = new_call("tester", consent=True)
     shutil.copy(clip("multilingual.mp3"), call / "audio.mp3")
     result = cli("stage", "transcribe", str(call))
     assert result.returncode == 0, result.stderr
