@@ -105,7 +105,8 @@ notes, search or story archive.
     after a SIGINT too, read in its source, `pw-cat.c`), so the recorder goes by whether a stop was asked
     for: a signal it received, or the mark `ascolta stop` leaves in the PID file.
   - A recorder killed outright (SIGKILL, a power cut) leaves a file that decodes up to about its last
-    1.5 s. Measured 2026-12-24 with the pinned PyAV on a Mac: 1.1 to 1.4 s lost. Before `flush_packets`
+    1.5 s. Measured 2026-12-24 with the pinned PyAV on a Mac: 1.1 to 1.4 s lost; on the
+    workstation with the real `pw-record`: 2 s. Before `flush_packets`
     the same kill lost up to a whole 256 KiB step, and a call shorter than one step entirely.
   - A recorder crash sends "recording <call> crashed: <ExceptionType>", the type only, never the message
     text (it can carry call content). The audio written so far is kept and the call stays pending.

@@ -104,11 +104,13 @@ with the sandbox flag off, and `read_terminal`. A Claude session started in `~` 
 - The "muted or unlinked" alert on the call side waits until the call has made a sound (D-021).
 - Tests added in `tests/test_ground.py`, `test_record_failures.py`, `test_hardening.py`, `test_units.py`,
   `test_consent.py`, `test_pin_check.py` and `test_transcribe_run.py` (the transcribe stage, Whisper faked).
-- **Not yet run on the workstation:** every change above was built and tested on a Mac with stand-ins for
-  PipeWire's tools. Still to check there: a real Ctrl+C, `ascolta stop`, `kill` and closed terminal with the
-  real `pw-record`; the audio lost by a hard kill; the 7 tests CI leaves out; how often the real
-  summarizer's quotes now come out as near matches; and that the `ollama create` line in `models.yaml` gives
-  the pinned digest.
+- **Run on the workstation (2026-12-24, commit b4c5b63):** all 199 tests pass, with the 7 CI leaves out. With the
+  real `pw-record`, virtual sinks and a tone, `ascolta stop` and Ctrl+C end normally; `kill`, a closed
+  terminal and a killed `pw-record` keep the audio, exit 1 and leave the call pending; `kill -9` on the
+  recorder, 12 s in, lost the last 2 s. Both Ollama digests match the pins, and `gpt-oss:20b-64k` has the
+  model, template and parameters that the recipe in `models.yaml` gives.
+- **Still unchecked:** a real call with the real mic and output; and how often the summarizer's quotes on real
+  calls come out as near matches (both quotes on the public clip were exact).
 - **For the owner to decide:** summaries made before 2026-12-24 keep the labels of the old, looser quote
   check; nothing re-checks them.
 
